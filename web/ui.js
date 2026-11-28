@@ -5,6 +5,8 @@
 const T = window.TT, $ = s => document.querySelector(s);
 const KEY = 'trash-tycoon-save-v1'; // kept from the game's first name so existing saves carry over
 const money = T.fmtMoney, num = T.fmt, M = window.Money;
+/* the player's own calendar day, for daily goals */
+const dayKey = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const clock = sec => { sec = Math.ceil(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), x = sec % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 let S, shownRegion = 0, tab = 'route', binds = {}, sections = {}, bid = 0, lastFrame = Date.now(), newTrophies = 0;
 
@@ -103,12 +105,12 @@ function show(k, keepScroll) {
 }
 
 /* ---------- the street scene ---------- */
-const COLORS = { pickup: '#8F6F1F', rear: 'var(--body)', side: '#1F6F8C', front: '#7A3E8C', roll: '#A8401A' };
+const COLORS = { pickup: '#8F6F1F', rear: 'var(--body)', side: '#1F6F8C', front: '#7A3E8C', afront: '#4E3E9C', roll: '#A8401A' };
 function truckSvg(k) {
   const c = COLORS[k];
   if (k === 'pickup') return `<rect x="0" y="10" width="28" height="12" rx="2" fill="${c}"/><rect x="28" y="4" width="14" height="18" rx="3" fill="var(--cab)"/><rect x="32" y="7" width="7" height="6" rx="1" fill="var(--sky)"/><rect x="-26" y="12" width="22" height="9" rx="1" fill="var(--house)"/><circle cx="8" cy="23" r="4" fill="#222"/><circle cx="34" cy="23" r="4" fill="#222"/><circle cx="-15" cy="23" r="3.5" fill="#222"/>`;
   const h = k === 'roll' ? 12 : 18;
-  return `<rect x="0" y="${22 - h}" width="44" height="${h}" rx="3" fill="${c}"/><rect x="44" y="2" width="16" height="20" rx="3" fill="var(--cab)"/><rect x="48" y="5" width="9" height="7" rx="1" fill="var(--sky)"/>${k === 'front' ? '<rect x="58" y="0" width="3" height="10" fill="#555"/>' : ''}${k === 'side' ? '<rect x="18" y="0" width="4" height="8" fill="#555"/>' : ''}<circle cx="10" cy="23" r="4.5" fill="#222"/><circle cx="34" cy="23" r="4.5" fill="#222"/><circle cx="52" cy="23" r="4.5" fill="#222"/>`;
+  return `<rect x="0" y="${22 - h}" width="44" height="${h}" rx="3" fill="${c}"/><rect x="44" y="2" width="16" height="20" rx="3" fill="var(--cab)"/><rect x="48" y="5" width="9" height="7" rx="1" fill="var(--sky)"/>${k === 'front' || k === 'afront' ? '<rect x="58" y="0" width="3" height="10" fill="#555"/>' : ''}${k === 'afront' ? '<rect x="20" y="6" width="6" height="4" fill="#ddd"/>' : ''}${k === 'side' ? '<rect x="18" y="0" width="4" height="8" fill="#555"/>' : ''}<circle cx="10" cy="23" r="4.5" fill="#222"/><circle cx="34" cy="23" r="4.5" fill="#222"/><circle cx="52" cy="23" r="4.5" fill="#222"/>`;
 }
 /* Each region has its own street. Everything sits above the road line (y 86). */
 function backdrop(id) {
@@ -145,7 +147,7 @@ function backdrop(id) {
   return h;
 }
 function scene() {
-  const gold = M.supporter, R = T.region(S), w = T.working(S), list = []; ['side', 'rear', 'front', 'roll', 'pickup'].forEach(k => { for (let i = 0; i < w[k] && list.length < 5; i++) list.push(k); });
+  const gold = M.supporter, R = T.region(S), w = T.working(S), list = []; ['side', 'afront', 'rear', 'front', 'roll', 'pickup'].forEach(k => { for (let i = 0; i < w[k] && list.length < 5; i++) list.push(k); });
   const dur = Math.max(7, 16 - list.length * 1.5);
   const trucks = list.map((k, i) => `<g class="truck" style="--dur:${dur}s;animation-delay:-${(i * dur / Math.max(1, list.length)).toFixed(2)}s"><g transform="translate(0 ${i % 2 ? 98 : 84})">${truckSvg(k)}</g></g>`).join('');
   return `<div class="scene t-${R.id}" aria-hidden="true"${gold ? ' style="--cab:#C9A13B"' : ''}><svg viewBox="0 0 360 132" preserveAspectRatio="xMidYMid slice"><rect y="70" width="360" height="16" fill="var(--grass)"/>${backdrop(R.id)}<rect y="86" width="360" height="46" fill="var(--road)"/><path d="M0 110h360" stroke="var(--panel)" stroke-width="2" stroke-dasharray="14 12" opacity=".7"/>${trucks}</svg><i class="tint"></i><span class="lbl">${esc(T.town(S, S.towns - 1).name)}${S.towns > 1 ? ' and ' + (S.towns - 1) + ' more' : ''} · ${esc(R.name)}</span></div>`;
@@ -185,6 +187,15 @@ const VIEWS = {
         <button class="btn" data-a="boostAsk" ${B(() => { const full = S.boost > T.BASE.boostMax - T.BASE.boostSecs; if (full) return { h: 'Full<small>2 h banked</small>', dis: true };
           if (M.supporter) return { h: 'Add 30 min<small>Supporter</small>', dis: false }; return M.canReward ? { h: 'Watch ad<small>+30 min</small>', dis: false } : { h: 'Ad loading', dis: true }; })}></button></div></div>`) +
       `<div class="card warn" ${B(() => { const t = tip(); return { show: !!t, t }; })}></div>` +
+      SEC(() => S.event ? S.event.id + S.event.town : '', () => { if (!S.event) return ''; const E = T.EVENTS[S.event.id], ev = S.event;
+        return `<div class="card offer"><div class="small muted">Phone call</div><h3>${esc(E.title(ev.town))}</h3><div class="meta">${esc(E.about)}</div><div class="meta"><b>${esc(E.effect)}</b></div>
+        <div class="meta muted" ${B(() => S.event ? 'Decide in ' + Math.ceil(S.event.left) + 's.' : '')}></div>
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" data-a="eventYes" ${B(() => S.event ? { h: esc(E.take) + (S.event.cost ? '<small>' + money(S.event.cost) + '</small>' : ''), dis: S.cash < (S.event.cost || 0) } : { dis: true })}></button><button class="btn ghost" data-a="eventNo">Pass</button></div></div>`; }) +
+      SEC(() => S.fx ? S.fx.id : '', () => !S.fx ? '' : `<div class="card"><div class="item"><div class="ic">${ic('bolt')}</div><div class="grow"><h3>${esc(S.fx.label)}</h3><div class="bar ${S.fx.id === 'fuel' ? 'bad' : 'good'}"><i ${B(() => ({ w: S.fx ? 100 * S.fx.left / S.fx.total : 0 }))}></i></div><div class="about" ${B(() => S.fx ? clock(S.fx.left) + ' left' : 'Over')}></div></div></div></div>`) +
+      `<h2>Today's goals <span class="pill" ${B(() => { const L = S.legacy; return L.streak ? L.streak + '-day streak' : 'new streak'; })}></span></h2>` +
+      SEC(() => { const d = T.daily(S, dayKey()); return d.key + d.goals.map(g => g.claimed ? 1 : 0).join(''); }, () => T.daily(S, dayKey()).goals.map((g, i) => { const D = T.DAILIES[g.id];
+        return `<div class="card"><div class="item"><div class="ic">${ic(D.icon)}</div><div class="grow"><h3>${esc(D.text(g.goal))}</h3><div class="bar good"><i ${B(() => ({ w: 100 * Math.max(0, T.dailyProgress(S, g)) / g.goal }))}></i></div><div class="about" ${B(() => g.claimed ? 'Done for today.' : num(Math.max(0, T.dailyProgress(S, g))) + ' of ' + num(g.goal) + '. Pays 10 minutes of double income.')}></div></div>
+        <button class="btn" data-a="claimDaily" data-x="${i}" ${B(() => g.claimed ? { h: 'Done', dis: true, cls: 'btn done' } : { h: 'Claim<small>2× 10 min</small>', dis: T.dailyProgress(S, g) < g.goal, cls: 'btn' })}></button></div></div>`; }).join('')) +
       SEC(() => S.offer ? 'o' + S.offer.title : '', () => !S.offer ? '' : `<div class="card offer"><div class="small muted">Contract offer</div><h3>${esc(S.offer.title)}</h3>
         <div class="meta">${num(S.offer.qty)} ${T.SERVICES[S.offer.svc].unit} at once, plus a ${money(S.offer.bonus)} signing bonus.</div>
         <div class="meta muted" ${B(() => S.offer ? 'Needs room on your trucks for all of them. Offer ends in ' + Math.ceil(S.offer.left) + 's.' : '')}></div>
@@ -201,6 +212,7 @@ const VIEWS = {
     const locked = T.TRUCK_ORDER.filter(k => visible.indexOf(k) < 0);
     return `<div class="grid2"><div class="card stat"><div class="v num" ${B(() => T.truckCount(S) + ' / ' + T.slots(S))}></div><div class="l">trucks in your yards</div></div>
       <div class="card stat"><div class="v num" ${B(() => (S.drivers + 1) + ' / ' + T.truckCount(S))}></div><div class="l">drivers (you drive one)</div></div></div>
+      ${S.unlocks.fleetmgr ? `<div class="card"><div class="item"><div class="ic">${ic('people')}</div><div class="grow"><h3>Fleet manager</h3><div class="about">Buys trucks where pickups are short, hires drivers for parked trucks, and opens yards when they fill up. Always keeps a quarter of your cash in the bank.</div></div><button class="switch" data-a="autoToggle" ${B(() => ({ press: !!S.auto, t: S.auto ? 'On' : 'Off' }))}></button></div></div>` : ''}
       <div class="split" style="margin:14px 2px 6px"><h2 style="margin:0">Trucks</h2><span class="seg">${[['1', '×1'], ['10', '×10'], ['max', 'Max']].map(([m, l]) => `<button data-a="buyMode" data-x="${m}" ${B(() => ({ press: buyMode === m }))}>${l}</button>`).join('')}</span></div>` + visible.map(k => { const D = T.TRUCKS[k]; return `<div class="card"><div class="item"><div class="ic">${ic('truck')}</div><div class="grow"><h3>${esc(D.name)} <span class="pill num" ${B(() => '× ' + S.trucks[k])}></span></h3>
         <div class="about">${esc(D.about)}</div><div class="meta num" ${B(() => { const w = T.working(S)[k], m = T.mults(S); return { h: `Each reaches ${num(D.cap * m.cap)} ${T.SERVICES[D.svc].unit}. ` + (S.trucks[k] > w ? `<span class="pill bad">${S.trucks[k] - w} not running</span>` : (S.trucks[k] ? `${w} running` : '')) }; })}></div></div>
         ${bulkBtn('Buy', 'truck:' + k, 'bulkTruck', k, () => T.truckCount(S) >= T.slots(S) ? 'Yard full' : '')}</div></div>`; }).join('') +
@@ -266,6 +278,7 @@ const VIEWS = {
       <h2>Settings</h2><div class="card"><div class="split"><span>Company name</span><button class="btn ghost" data-a="rename">Rename</button></div>
         <div class="split"><span>Theme</span><span class="seg">${['auto', 'light', 'dark'].map(t => `<button data-a="theme" data-x="${t}" ${B(() => ({ press: (S.theme || 'auto') === t }))}>${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</span></div>
         <div class="split"><span>Save code (move to another phone)</span><span><button class="btn ghost" data-a="exportSave">Copy</button> <button class="btn ghost" data-a="importSave">Load</button></span></div>
+        ${window.Reminder && Reminder.native ? `<div class="split"><span>Remind me when routes stop</span><button class="switch" data-a="reminder" ${B(() => ({ press: Reminder.on, t: Reminder.on ? 'On' : 'Off' }))}></button></div>` : ''}
         <div class="split"><span>Away time</span><b ${B(() => 'up to ' + T.mults(S).awayH + ' hours')}></b></div>
         <div class="split"><span>Start over completely</span><button class="btn ghost" data-a="wipeAsk">Erase</button></div>
         <div class="split"><span>Privacy</span><button class="btn ghost" data-a="privacy">Read</button></div>
@@ -326,6 +339,7 @@ const special = {
   buyMode(b) { buyMode = b.dataset.x; try { localStorage.setItem(KEY + '-buy', buyMode); } catch (e) { /* private mode */ } },
   bulkTruck(b) { return T.act.buyTrucks(S, b.dataset.x + '|' + bulkN('truck')); },
   bulkDriver() { return T.act.hireDrivers(S, bulkN('driver')); },
+  reminder() { if (Reminder.on) { Reminder.disable(); return ''; } Reminder.enable().then(err => { if (err) note(err); else note('We\'ll let you know when your routes stop.'); refresh(); }); return ''; },
   theme(b) { S.theme = b.dataset.x; setTheme(S.theme); persist(); },
   exportSave() { const c = T.exportCode(S); modal(`<h2>Save code</h2><p class="small muted">Copy this and load it on another phone.</p><textarea readonly>${esc(c)}</textarea><div class="btns"><button class="btn" data-m="copy">Copy</button><button class="btn ghost" data-m="ok">Close</button></div>`, (k, m) => { if (k === 'copy') { const ta = m.querySelector('textarea'); ta.select(); try { navigator.clipboard.writeText(c); } catch (e) { document.execCommand('copy'); } note('Copied.'); } }); },
   importSave() { modal(`<h2>Load a save code</h2><p class="small muted">This replaces the game on this phone.</p><textarea></textarea><div class="btns"><button class="btn ghost" data-m="no">Cancel</button><button class="btn" data-m="load">Load</button></div>`, (k, m) => { if (k !== 'load') return; try { S = T.importCode(m.querySelector('textarea').value); setTheme(S.theme || 'auto'); persist(); show('route'); note('Save loaded.'); } catch (e) { note('That code did not work.'); return false; } }); },
@@ -385,7 +399,7 @@ function frame() {
   }
   const got = T.checkAch(S); got.forEach(toast); newTrophies += got.length;
   const dot = $('#dot-trophies'); if (dot) dot.classList.toggle('on', newTrophies > 0 && tab !== 'trophies');
-  const fd = $('#dot-route'); if (fd) fd.classList.toggle('on', tab !== 'route' && (!!S.offer || S.down.length > 0));
+  const fd = $('#dot-route'); if (fd) fd.classList.toggle('on', tab !== 'route' && (!!S.offer || !!S.event || S.down.length > 0 || T.daily(S, dayKey()).goals.some(g => !g.claimed && T.dailyProgress(S, g) >= g.goal)));
   refresh();
 }
 
@@ -400,7 +414,10 @@ function start() {
   document.addEventListener('pointerdown', onPress, { passive: false });
   M.onChange(refresh);
   setInterval(frame, 250); setInterval(persist, 5000);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { persist(); if (window.Reminder) Reminder.schedule(Date.now() + T.mults(S).awayH * 3600e3, T.mults(S).awayH); }
+    else if (window.Reminder) Reminder.cancel();
+  });
   window.addEventListener('pagehide', persist);
   if (!S.name) askName(); else welcome(r);
 }

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -34,6 +35,10 @@
             android:value="@string/admob_app_id" />
     </application>
 
-    <!-- No permissions are declared here. The AdMob and Google Play Billing libraries add the ones they need
-         (internet, network state, advertising ID and billing). Nothing reads location, contacts, files or the camera. -->
+    <!-- No permissions are declared here. The AdMob, Google Play Billing and local notification libraries add the ones
+         they need (internet, network state, advertising ID, billing, and posting a notification, which the player is
+         asked for only when they turn on the reminder). Nothing reads location, contacts, files or the camera. -->
+    <!-- The "routes stopped" reminder only needs an approximate time, so drop the exact-alarm permission the
+         notifications plugin asks for (Google Play restricts it to alarm and calendar apps). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
 </manifest>

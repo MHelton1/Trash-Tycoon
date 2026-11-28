@@ -109,3 +109,31 @@ window.Money = {
 };
 if (native) window.addEventListener('DOMContentLoaded', () => { startShop(); startAds(); });
 })();
+
+/* "Routes stopped" reminder (Nov 27). Off until the player switches it on in Company > Settings, which is when
+   Android asks for permission to post notifications. When the game goes to the background it schedules one
+   notice for the moment away earnings hit their time limit, and cancels it when the game comes back. */
+(function () {
+'use strict';
+const cap = window.Capacitor, KEY = 'idle-roundsman-reminder';
+const native = !!(cap && cap.isNativePlatform && cap.isNativePlatform() && cap.registerPlugin);
+const LN = native ? cap.registerPlugin('LocalNotifications') : null, ID = 1;
+let on = false; try { on = localStorage.getItem(KEY) === '1'; } catch (e) { /* private mode */ }
+const save = v => { on = v; try { localStorage.setItem(KEY, v ? '1' : '0'); } catch (e) { /* private mode */ } };
+async function enable() {
+  if (!LN) return 'Reminders work in the phone app.';
+  try {
+    let p = await LN.checkPermissions(); if (p.display !== 'granted') p = await LN.requestPermissions();
+    if (p.display !== 'granted') { save(false); return 'Notifications are turned off for Idle Roundsman in your phone settings.'; }
+    save(true); return '';
+  } catch (e) { return 'Could not turn on reminders.'; }
+}
+function disable() { save(false); cancel(); }
+function cancel() { if (LN) LN.cancel({ notifications: [{ id: ID }] }).catch(() => {}); }
+/* at: when the routes stop (ms since 1970); hours: the away limit, for the message */
+function schedule(at, hours) {
+  if (!LN || !on || at < Date.now() + 60000) return;
+  LN.schedule({ notifications: [{ id: ID, title: 'Your routes have stopped', body: 'Your crews ran ' + hours + ' hours and parked the trucks. Open Idle Roundsman to get them rolling again.', schedule: { at: new Date(at), allowWhileIdle: true } }] }).catch(() => {});
+}
+window.Reminder = { native, get on() { return on; }, enable, disable, schedule, cancel };
+})();

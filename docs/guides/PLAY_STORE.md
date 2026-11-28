@@ -147,3 +147,8 @@ Builds made before step 1 use Google's test IDs: test ads work but earn nothing,
 - Purchases go through Google Play Billing; the game itself stores no purchase history, so nothing else is declared.
 
 Then update the full description from `STORE-LISTING.md` (it now has the No forced ads paragraph).
+
+## Version 1.2: reminder notification
+
+1.2 adds an optional "Remind me when routes stop" switch (Company > Settings). It uses the POST_NOTIFICATIONS permission, which Android asks the player for only when they turn the switch on. Google Play needs no special declaration for it, and nothing changes in Data safety: the reminder is scheduled on the phone and sends no data. The exact-alarm permission is removed from the build on purpose, so there is no exact alarm declaration to fill in either.
+

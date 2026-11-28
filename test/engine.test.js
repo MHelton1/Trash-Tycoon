@@ -178,4 +178,41 @@ t('the front loader pays back about as fast as the other trucks late in a run', 
   const pay = k => TT.price.truck(s, k) / (TT.TRUCKS[k].cap * TT.SERVICES[TT.TRUCKS[k].svc].rate);
   assert(pay('front') < 3 * pay('side'));
 });
+t('daily goals: three a day, progress counts, a claim pays double income, streaks', () => {
+  const s = TT.fresh(); s.trucks.rear = 12; s.drivers = 12; s.mechanics = 4; s.cust.res = 3000;
+  const d = TT.daily(s, '2026-11-27'); assert.equal(d.goals.length, 3); assert.equal(TT.daily(s, '2026-11-27'), d);
+  assert.equal(new Set(d.goals.map(g => g.id)).size, 3);
+  const L = s.legacy; L.counts = L.counts || {}; d.goals.forEach(g => { L.counts[TT.DAILIES[g.id].k] = (L.counts[TT.DAILIES[g.id].k] || 0) + g.goal; });
+  L.counts = L.counts || {}; d.goals.forEach(g => assert.equal(TT.dailyProgress(s, g), g.goal));
+  assert.equal(TT.act.claimDaily(s, 0), ''); assert.equal(s.boost, TT.DAILY_REWARD); assert.notEqual(TT.act.claimDaily(s, 0), '');
+  TT.act.claimDaily(s, 1); TT.act.claimDaily(s, 2); assert.equal(L.streak, 1);
+  TT.daily(s, '2026-11-28'); assert.equal(L.streak, 1, 'the next day keeps the streak');
+  TT.daily(s, '2026-11-30'); assert.equal(L.streak, 0, 'a missed day resets it');
+  assert(TT.checkAch(s).some(a => a.id === 'daily0'));
+});
+t('daily progress survives selling the company', () => {
+  const s = TT.fresh(); s.earned = 2e6; TT.daily(s, '2026-11-27'); TT.act.tap(s);
+  const n2 = TT.act.sell(s); assert.equal(n2.legacy.daily.key, '2026-11-27'); assert(n2.legacy.counts.taps >= 1);
+});
+t('random events come in, a yes applies its effect, a pass on diesel triples fuel', () => {
+  const s = TT.fresh(); s.seed = 3; s.trucks.rear = 5; s.drivers = 5; s.cust.res = 2000; s.cash = 1e6;
+  for (let i = 0; i < 800 && !s.event; i++) TT.tick(s, 1); assert(s.event, 'an event should arrive within ~13 minutes');
+  s.event = { id: 'storm', town: 'X', left: 60, cost: 0 }; const r0 = TT.economy(s).income;
+  assert.equal(TT.act.eventYes(s), ''); assert(Math.abs(TT.economy(s).income - 1.6 * r0) < 1e-6); TT.tick(s, 181); assert.equal(s.fx, null);
+  s.event = { id: 'fuel', town: 'X', left: 1, cost: 10 }; const f0 = TT.economy(s).fuel; TT.tick(s, 2);
+  assert(s.fx && s.fx.id === 'fuel'); assert(Math.abs(TT.economy(s).fuel - 3 * f0) < 1e-6);
+  s.fx = null; s.event = { id: 'bid', town: 'X', left: 60, cost: 1e9 }; assert.match(TT.act.eventYes(s), /cash/);
+});
+t('the fleet manager buys trucks and drivers but keeps a reserve', () => {
+  const s = TT.fresh(); s.cash = 1e6; s.unlocks.fleetmgr = true; s.auto = true; s.cust.res = 5000; s.yards = 1;
+  for (let i = 0; i < 60; i++) TT.tick(s, 1);
+  assert(TT.truckCount(s) > 1); assert.equal(s.drivers, TT.needDrivers(s)); assert(s.cash > 0);
+  const t = TT.fresh(); t.cash = 1e6; t.cust.res = 5000; TT.tick(t, 10); assert.equal(TT.truckCount(t), 1, 'off without the unlock');
+});
+t('automated front loaders need the forks', () => {
+  const s = TT.fresh(); s.cash = 1e9; s.yards = 1; s.unlocks.commercial = true;
+  assert.match(TT.act.buyTruck(s, 'afront'), /Automated forks/); TT.act.unlock(s, 'forks'); assert.equal(TT.act.buyTruck(s, 'afront'), '');
+  assert(TT.capacity(s).com > 200, 'you drive the biggest truck yourself');
+  const old = TT.load(JSON.stringify(Object.assign(TT.fresh(), { trucks: { pickup: 1, rear: 2, side: 0, front: 0, roll: 0 } }))); assert.equal(old.trucks.afront, 0);
+});
 console.log(n + ' checks passed');
