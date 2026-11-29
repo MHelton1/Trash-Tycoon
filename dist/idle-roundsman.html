@@ -202,10 +202,11 @@ const TRUCKS = {
   pickup: { name: 'Pickup with trailer', svc: 'res', cap: 40, cost: 60, mult: 1.3, fuel: 0.05, about: 'Where everyone starts. Cans in the bed, bags on the trailer.' },
   rear:   { name: 'Rear loader', svc: 'res', cap: 400, cost: 900, mult: 1.13, fuel: 0.4, about: 'Two on the back, one driving. The workhorse of residential.' },
   side:   { name: 'Automated side loader', svc: 'res', cap: 1100, cost: 60000, mult: 1.1, fuel: 0.7, unlock: 'arms', about: 'One driver, an arm and a joystick. Carts must be at the curb.' },
-  front:  { name: 'Front loader', svc: 'com', cap: 60, cost: 4000, mult: 1.13, fuel: 0.6, unlock: 'commercial', about: 'Forks over the cab for restaurant and store dumpsters.' },
-  roll:   { name: 'Roll-off truck', svc: 'ro', cap: 8, cost: 15000, mult: 1.13, fuel: 0.7, unlock: 'rolloff', about: 'Drops and pulls 30-yard boxes at construction sites.' }
+  front:  { name: 'Front loader', svc: 'com', cap: 75, cost: 4000, mult: 1.1, fuel: 0.6, unlock: 'commercial', about: 'Forks over the cab for restaurant and store dumpsters.' },
+  afront: { name: 'Automated front loader', svc: 'com', cap: 240, cost: 600000, mult: 1.1, fuel: 0.9, unlock: 'forks', about: 'Grabber forks and a camera. One driver empties a whole shopping center before lunch.' },
+  roll:   { name: 'Roll-off truck', svc: 'ro', cap: 8, cost: 15000, mult: 1.11, fuel: 0.7, unlock: 'rolloff', about: 'Drops and pulls 30-yard boxes at construction sites.' }
 };
-const TRUCK_ORDER = ['pickup', 'rear', 'side', 'front', 'roll'];
+const TRUCK_ORDER = ['pickup', 'rear', 'side', 'front', 'afront', 'roll'];
 
 const TOWNS = [
   { id: 'maple', name: 'Maple Hollow', homes: 400, biz: 20, sites: 2, cost: 0 },
@@ -237,7 +238,7 @@ const BAN = { rep: 15, secs: 120, lockSecs: 1800, lose: 0.5, rebrandRep: 10 }; /
 /* the regions you are not looking at: 15% speed, +17% per regional manager level (full speed at level 5) */
 const MANAGER = { base: 0.15, step: 0.17, max: 5, cost: 50000, share: 0.05, mult: 5 };   // first level: 5% of what the region needs to open (at least $50K), then 5x a level; 15% speed up to 100% at level 5
 /* what each region keeps for itself; everything else (name, software, trophies, Legacy, this run's earnings) is shared */
-const REGION_KEYS = ['cash', 'towns', 'cust', 'paused', 'trucks', 'drivers', 'pros', 'vets', 'supers', 'mechanics', 'yards', 'yardLvl', 'marketing', 'unlocks', 'down', 'price', 'priceDir', 'offer', 'nextOffer', 'rep', 'banClock', 'manager'];
+const REGION_KEYS = ['cash', 'towns', 'cust', 'paused', 'trucks', 'drivers', 'pros', 'vets', 'supers', 'mechanics', 'mjour', 'mmaster', 'yards', 'yardLvl', 'marketing', 'unlocks', 'down', 'price', 'priceDir', 'offer', 'nextOffer', 'rep', 'banClock', 'manager', 'auto', 'event', 'nextEvent', 'fx'];
 const lastRegion = () => REGIONS.length - 1;
 const region = s => REGIONS[s.region || 0];
 
@@ -267,6 +268,8 @@ const SOFTWARE = {
 const UNLOCKS = {
   commercial: { name: 'Commercial license', about: 'Haul dumpsters for stores and restaurants. Opens front loaders.', cost: 3000 },
   rolloff:    { name: 'Roll-off permit', about: 'Construction boxes pay big per job. Opens roll-off trucks.', cost: 25000, needs: 'commercial' },
+  forks:      { name: 'Automated forks', about: 'Automated front loaders: one driver, four times the dumpsters.', cost: 3e6, needs: 'commercial' },
+  fleetmgr:   { name: 'Fleet manager', about: 'Hires someone to buy trucks, hire drivers and open yards for you. Switch it on in the Fleet tab.', cost: 2.5e7, needs: 'arms' },
   arms:       { name: 'Automated arms', about: 'Side loaders: one driver, triple the stops.', cost: 40000 },
   recycling:  { name: 'Recycling program', about: 'Every home served also sells sorted material. Prices move daily.', cost: 25000 },
   mrf:        { name: 'Sorting plant', about: 'Your own sorting line. Recycling pays 2.5x.', cost: 900000, needs: 'recycling' },
@@ -307,6 +310,15 @@ const GRADES = {
 };
 /* Route supervisors (Nov 11): open at 15 drivers. Each one looks after 15 drivers; the drivers they cover get 10% more
    stops out of their trucks and break down a quarter less. */
+/* Mechanic grades (Nov 20): like drivers, a mechanic is trained up one grade at a time.
+   A journeyman does the work of 1.6 mechanics, a master the work of 2.5. */
+const MGRADES = {
+  apprentice: { name: 'Apprentice', power: 1, wage: 0.9 },
+  jour:   { name: 'Journeyman', power: 1.6, wage: 3, cost: 40000, mult: 1.25, from: 'apprentice', needs: 3, about: 'Does the work of 1.6 mechanics.' },
+  master: { name: 'Master', power: 2.5, wage: 9, cost: 2.5e6, mult: 1.25, from: 'jour', needs: 8, about: 'Does the work of 2.5 mechanics.' }
+};
+function mechCount(s, g) { const j = s.mjour || 0, m = s.mmaster || 0; return g === 'master' ? m : g === 'jour' ? j : s.mechanics - j - m; }
+function mechPower(s) { return mechCount(s, 'apprentice') + (s.mjour || 0) * MGRADES.jour.power + (s.mmaster || 0) * MGRADES.master.power; }
 const SUPER = { needs: 15, covers: 15, boost: 0.1, brk: 0.25, wage: 4, cost: 20000, mult: 1.45 };
 /* Yard levels (Nov 11): every yard is upgraded together. Bigger yards park more trucks, and each level adds a perk. */
 const YARD_TIERS = [
@@ -324,8 +336,8 @@ function fresh(legacy) {
   const s = {
     v: 1, cash: 0, earned: 0, t: 0, day: 1, rep: 60,
     towns: 1, cust: { res: 0, com: 0, ro: 0 }, paused: { res: false, com: false, ro: false },
-    trucks: { pickup: 1, rear: 0, side: 0, front: 0, roll: 0 },
-    drivers: 0, pros: 0, vets: 0, supers: 0, mechanics: 0, yards: 0, yardLvl: 0, marketing: 0, manager: 0,
+    trucks: { pickup: 1, rear: 0, side: 0, front: 0, afront: 0, roll: 0 },
+    drivers: 0, pros: 0, vets: 0, supers: 0, mechanics: 0, mjour: 0, mmaster: 0, yards: 0, yardLvl: 0, marketing: 0, manager: 0,
     software: {}, unlocks: {},
     down: [],                 // [{ type, left, total, where }]
     price: 1, priceDir: 0,    // recycling price index
@@ -334,6 +346,7 @@ function fresh(legacy) {
     stats: { taps: 0, flyers: 0, roadcalls: 0, rushed: 0, contracts: 0, bestNet: 0, perfectDays: 0, missedDays: 0, away: 0, maxPrice: 1 },
     legacy, seed: (Math.random() * 2 ** 31) | 0,
     boost: 0,                 // seconds of 2x income left
+    event: null, nextEvent: 420, fx: null, auto: false,   // random events and the fleet manager (Nov 27)
     region: 0, banned: {}, banClock: 0, regions: {}, locks: {}, metroRep: 0, // see REGIONS
     lastSeen: Date.now()
   };
@@ -357,6 +370,7 @@ function market(s) {
 function slots(s) { return BASE.drivewaySlots + s.yards * yardTier(s).slots; }
 function truckCount(s) { return TRUCK_ORDER.reduce((n, k) => n + s.trucks[k], 0); }
 function needDrivers(s) { return Math.max(0, truckCount(s) - 1); } // you drive one truck yourself
+const fx = (s, k) => (s.fx && s.fx.left > 0 && s.fx[k]) || 1;
 function achCount(s) { return Object.keys(s.legacy.achievements).length; }
 
 /* share of the drivers a supervisor looks after (0 to 1) */
@@ -365,12 +379,12 @@ function mults(s) {
   const sw = s.software, L = s.legacy.perks;
   return {
     cap: (1 + 0.12 * lvl(sw, 'planner')) * (1 + SUPER.boost * superCover(s)),
-    rev: (1 + 0.13 * lvl(sw, 'pricing')) * (1 + 0.02 * achCount(s)) * (1 + 0.25 * lvl(L, 'pay')) * (1 + 0.1 * s.legacy.stars) * (s.boost > 0 ? 2 : 1) * region(s).rate,
-    growth: (1 + 0.25 * lvl(sw, 'portal')) * (1 + 0.3 * lvl(L, 'grow')) * (1 + 0.35 * s.marketing),
-    brk: Math.pow(0.9, lvl(sw, 'reports')) / (1 + 0.25 * s.mechanics) * (1 - SUPER.brk * superCover(s)),
+    rev: (1 + 0.13 * lvl(sw, 'pricing')) * (1 + 0.02 * achCount(s)) * (1 + 0.25 * lvl(L, 'pay')) * (1 + 0.1 * s.legacy.stars) * (s.boost > 0 ? 2 : 1) * region(s).rate * fx(s, 'rev'),
+    growth: (1 + 0.25 * lvl(sw, 'portal')) * (1 + 0.3 * lvl(L, 'grow')) * (1 + 0.35 * s.marketing) * fx(s, 'growth'),
+    brk: Math.pow(0.9, lvl(sw, 'reports')) / (1 + 0.25 * mechPower(s)) * (1 - SUPER.brk * superCover(s)) * fx(s, 'brk'),
     repair: Math.pow(0.9, lvl(sw, 'dispatch')) * yardPerk(s, 'repair'),
     wage: Math.pow(0.94, lvl(sw, 'payroll')),
-    fuel: (s.unlocks.cng ? 0.55 : 1) * yardPerk(s, 'fuel'),
+    fuel: (s.unlocks.cng ? 0.55 : 1) * yardPerk(s, 'fuel') * fx(s, 'fuel'),
     dump: (s.unlocks.landfill ? 0 : s.unlocks.transfer ? 0.5 : 1) * yardPerk(s, 'dump'),
     awayH: BASE.awayHours + lvl(sw, 'offline') + 2 * lvl(L, 'away')
   };
@@ -381,7 +395,7 @@ function mults(s) {
 function working(s) {
   const downBy = {}; s.down.forEach(d => { downBy[d.type] = (downBy[d.type] || 0) + 1; });
   let seats = s.drivers + 1, room = slots(s);
-  const out = {}, order = ['side', 'roll', 'front', 'rear', 'pickup'];
+  const out = {}, order = ['side', 'afront', 'roll', 'front', 'rear', 'pickup'];
   order.forEach(k => {
     const avail = Math.max(0, s.trucks[k] - (downBy[k] || 0));
     const n = Math.min(avail, seats, room); out[k] = n; seats -= n; room -= n;
@@ -393,7 +407,7 @@ function working(s) {
    Returns, for each truck type, how many veterans and pros are on it. */
 function crew(s, w) {
   w = w || working(s); let v = s.vets || 0, p = s.pros || 0; const out = {};
-  ['side', 'roll', 'front', 'rear', 'pickup'].forEach(k => {
+  ['side', 'afront', 'roll', 'front', 'rear', 'pickup'].forEach(k => {
     const nv = Math.min(w[k], v); v -= nv; const np = Math.min(w[k] - nv, p); p -= np; out[k] = { vet: nv, pro: np };
   });
   return out;
@@ -405,7 +419,7 @@ function capacity(s, w) {
 }
 function wagesPerSec(s) {
   const pros = s.pros || 0, vets = s.vets || 0;
-  return ((s.drivers - pros - vets) * GRADES.rookie.wage + pros * GRADES.pro.wage + vets * GRADES.vet.wage + (s.supers || 0) * SUPER.wage + s.mechanics * BASE.mechWage) * mults(s).wage;
+  return ((s.drivers - pros - vets) * GRADES.rookie.wage + pros * GRADES.pro.wage + vets * GRADES.vet.wage + (s.supers || 0) * SUPER.wage + mechCount(s, 'apprentice') * MGRADES.apprentice.wage + (s.mjour || 0) * MGRADES.jour.wage + (s.mmaster || 0) * MGRADES.master.wage) * mults(s).wage;
 }
 
 /* Money per second, split into its parts, for the current state. */
@@ -441,6 +455,7 @@ const price = {
   driver: s => Math.ceil(costAt(BASE.driverCost, BASE.driverMult, s.drivers) * mults(s).wage),
   train: (s, g) => Math.ceil(costAt(GRADES[g].cost, GRADES[g].mult, g === 'pro' ? (s.pros || 0) + (s.vets || 0) : (s.vets || 0)) * mults(s).wage),
   mechanic: s => costAt(BASE.mechCost, BASE.mechMult, s.mechanics),
+  trainMech: (s, g) => Math.ceil(costAt(MGRADES[g].cost, MGRADES[g].mult, g === 'jour' ? (s.mjour || 0) + (s.mmaster || 0) : (s.mmaster || 0)) * mults(s).wage),
   supervisor: s => Math.ceil(costAt(SUPER.cost, SUPER.mult, s.supers || 0) * mults(s).wage),
   yardTier: s => { const t = YARD_TIERS[(s.yardLvl || 0) + 1]; return t ? Math.ceil(t.cost * Math.max(1, s.yards) * region(s).scale) : Infinity; },
   manager: s => Math.ceil(costAt(Math.max(MANAGER.cost, region(s).need * MANAGER.share), MANAGER.mult, s.manager || 0)),
@@ -454,12 +469,28 @@ const price = {
   rush: (s, d) => Math.ceil(50 + d.left * (TRUCKS[d.type].cost / 400))
 };
 
+/* What buying n more costs, and how many of them would fit. kind is 'truck:<type>' or 'driver'; n is a count or 'max'. */
+function bulkPrice(s, kind, n) {
+  const truck = kind.indexOf('truck:') === 0, k = kind.slice(6), T = TRUCKS[k];
+  const room = truck ? Math.max(0, slots(s) - truckCount(s)) : 1e4;
+  const start = truck ? (k === 'pickup' ? s.trucks.pickup - 1 : s.trucks[k]) : s.drivers, wm = truck ? 1 : mults(s).wage;
+  const base = truck ? T.cost : BASE.driverCost, mult = truck ? T.mult : BASE.driverMult;
+  const want = n === 'max' ? room : n === 'need' ? Math.max(0, needDrivers(s) - s.drivers) : Math.min(+n || 1, room);
+  let count = 0, cost = 0;
+  while (count < want) {
+    const c = Math.ceil(costAt(base, mult, start + count) * wm);
+    if (n === 'max' && cost + c > s.cash) break;
+    cost += c; count++; if (count > 1e4) break;
+  }
+  return { count, cost, next: Math.ceil(costAt(base, mult, start) * wm) };
+}
+
 /* ---------- actions (each returns '' on success or the reason it can't) ---------- */
 function spend(s, n) { if (s.cash < n) return 'Not enough cash yet.'; s.cash -= n; return ''; }
 function note(s, txt, kind) { s.log.unshift({ t: s.t, day: Math.floor(s.day), txt, kind: kind || '' }); if (s.log.length > 40) s.log.length = 40; }
 
 const act = {
-  tap(s) { const v = tapValue(s); s.cash += v; s.earned += v; s.stats.taps++; return v; },
+  tap(s) { const v = tapValue(s); s.cash += v; s.earned += v; s.stats.taps++; count(s, 'taps'); return v; },
   flyer(s) {
     const mk = market(s); s.stats.flyers++;
     if (s.cust.res < mk.res && rand(s) < 0.35) { s.cust.res++; return 1; } return 0;
@@ -469,15 +500,15 @@ const act = {
     if (T.unlock && !s.unlocks[T.unlock]) return 'Needs ' + UNLOCKS[T.unlock].name + '.';
     if (truckCount(s) >= slots(s)) return 'No room in the yard. Buy a yard first.';
     const e = spend(s, price.truck(s, k)); if (e) return e;
-    s.trucks[k]++; note(s, 'Bought a ' + T.name.toLowerCase() + '.'); return '';
+    s.trucks[k]++; count(s, 'bought'); note(s, 'Bought a ' + T.name.toLowerCase() + '.'); return '';
   },
-  hireDriver(s) { const e = spend(s, price.driver(s)); if (e) return e; s.drivers++; return ''; },
+  hireDriver(s) { const e = spend(s, price.driver(s)); if (e) return e; s.drivers++; count(s, 'hired'); return ''; },
   train(s, g) {
     const G = GRADES[g]; if (!G || !G.from) return 'No such grade.';
     if (s.drivers < G.needs) return 'Needs ' + G.needs + ' drivers on the payroll first.';
     if (gradeCount(s, G.from) < 1) return 'Nobody to train: hire or train a ' + GRADES[G.from].name.toLowerCase() + ' first.';
     const e = spend(s, price.train(s, g)); if (e) return e;
-    if (g === 'pro') s.pros = (s.pros || 0) + 1; else { s.pros--; s.vets = (s.vets || 0) + 1; }
+    if (g === 'pro') s.pros = (s.pros || 0) + 1; else { s.pros--; s.vets = (s.vets || 0) + 1; } count(s, 'trained');
     return '';
   },
   hireMechanic(s) { const e = spend(s, price.mechanic(s)); if (e) return e; s.mechanics++; note(s, 'Hired mechanic number ' + s.mechanics + '.'); return ''; },
@@ -497,7 +528,7 @@ const act = {
   },
   rush(s, i) {
     const d = s.down[i]; if (!d) return 'Already fixed.'; const e = spend(s, price.rush(s, d)); if (e) return e;
-    s.down.splice(i, 1); s.stats.rushed++; s.stats.roadcalls++; note(s, 'Rushed the fix on a ' + TRUCKS[d.type].name.toLowerCase() + '.'); return '';
+    s.down.splice(i, 1); s.stats.rushed++; s.stats.roadcalls++; count(s, 'roadcalls'); note(s, 'Rushed the fix on a ' + TRUCKS[d.type].name.toLowerCase() + '.'); return '';
   },
   acceptOffer(s) {
     const o = s.offer; if (!o) return 'That offer is gone.';
@@ -505,8 +536,22 @@ const act = {
     if (spare < o.qty) return 'You need room for ' + fmt(o.qty) + ' more ' + SERVICES[o.svc].unit + ' on your trucks.';
     const mk = market(s), add = Math.min(o.qty, mk[o.svc] - s.cust[o.svc]);
     s.cust[o.svc] += Math.max(0, add); s.cash += o.bonus; s.earned += o.bonus; s.rep = Math.min(100, s.rep + 2);
-    s.stats.contracts++; note(s, 'Signed: ' + o.title + '. +' + fmtMoney(o.bonus) + '.', 'good'); s.offer = null; return '';
+    s.stats.contracts++; count(s, 'contracts'); note(s, 'Signed: ' + o.title + '. +' + fmtMoney(o.bonus) + '.', 'good'); s.offer = null; return '';
   },
+  eventYes(s) {
+    const ev = s.event; if (!ev) return 'That call is over.'; const E = EVENTS[ev.id];
+    if (ev.cost) { const e = spend(s, ev.cost); if (e) return e; }
+    s.event = null; s.stats.events = (s.stats.events || 0) + 1; return E.yes(s, ev) || '';
+  },
+  eventNo(s) { const ev = s.event; if (!ev) return ''; s.event = null; const E = EVENTS[ev.id]; if (E.no) E.no(s, ev); return ''; },
+  claimDaily(s, i) {
+    const d = s.legacy.daily, g = d && d.goals[+i]; if (!g) return 'No such goal.'; if (g.claimed) return 'Already claimed.';
+    if (dailyProgress(s, g) < g.goal) return 'Not done yet.';
+    g.claimed = true; s.boost = (s.boost || 0) + DAILY_REWARD; s.stats.dailies = (s.stats.dailies || 0) + 1;
+    if (d.goals.every(x => x.claimed)) { s.legacy.streak = (s.legacy.streak || 0) + 1; s.legacy.bestStreak = Math.max(s.legacy.bestStreak || 0, s.legacy.streak); note(s, 'All of today\'s goals done. Streak: ' + s.legacy.streak + ' day' + (s.legacy.streak > 1 ? 's' : '') + '.', 'good'); }
+    return '';
+  },
+  autoToggle(s) { if (!s.unlocks.fleetmgr) return 'Get the Fleet manager in the Office first.'; s.auto = !s.auto; return ''; },
   declineOffer(s) { s.offer = null; return ''; },
   /* Rewards the player chose to earn (an ad they asked to watch, or the Supporter Pack). */
   boost(s) {
@@ -540,6 +585,25 @@ const act = {
     const M = REGIONS[lastRegion()];
     if (s.banned[M.id]) { delete s.banned[M.id]; s.metroRep = Math.max(5, (s.metroRep || M.startRep) - BAN.rebrandRep); note(s, 'Rebranded as ' + name + '. ' + M.name + ' will give you another try, starting at reputation ' + s.metroRep + '.', 'good'); }
     return '';
+  },
+  trainMech(s, g) {
+    const G = MGRADES[g]; if (!G || !G.from) return 'No such grade.';
+    if (s.mechanics < G.needs) return 'Needs ' + G.needs + ' mechanics in the shop first.';
+    if (mechCount(s, G.from) < 1) return 'Nobody to train: hire or train ' + (G.from === 'apprentice' ? 'an apprentice' : 'a journeyman') + ' first.';
+    const e = spend(s, price.trainMech(s, g)); if (e) return e;
+    if (g === 'jour') s.mjour = (s.mjour || 0) + 1; else { s.mjour--; s.mmaster = (s.mmaster || 0) + 1; } count(s, 'trained');
+    note(s, 'Trained a ' + G.name.toLowerCase() + ' mechanic.'); return '';
+  },
+  /* Bulk buying: x is 'truck|n' where n is a count or 'max'. Buys as many as the count, the cash and the yard allow. */
+  buyTrucks(s, x) {
+    const [k, n] = String(x).split('|'), want = n === 'max' ? 1e4 : +n || 1; let got = 0, err = '';
+    while (got < want) { err = act.buyTruck(s, k); if (err) break; got++; }
+    return got ? '' : err;
+  },
+  hireDrivers(s, x) {
+    const want = x === 'max' ? 1e4 : x === 'need' ? Math.max(0, needDrivers(s) - s.drivers) : +x || 1; let got = 0, err = '';
+    while (got < want) { err = act.hireDriver(s); if (err) break; got++; }
+    return got || !want ? '' : err;
   },
   hireSupervisor(s) {
     if (s.drivers < SUPER.needs) return 'Supervisors start at ' + SUPER.needs + ' drivers.';
@@ -596,19 +660,25 @@ function tick(s, dt, quiet) {
   if (s.regions && Object.keys(s.regions).length) tickAway(s, dt);
   const m = mults(s), mk = market(s);
   if (s.boost > 0) s.boost = Math.max(0, s.boost - dt);
+  if (s.fx) { s.fx.left -= dt; if (s.fx.left <= 0) { if (s.fx.done) note(s, s.fx.done); s.fx = null; } }
+  if (!quiet) {
+    if (s.event) { s.event.left -= dt; if (s.event.left <= 0) { const E = EVENTS[s.event.id]; if (E && E.no) E.no(s, s.event); s.event = null; } }
+    else if (truckCount(s) >= 3 && (s.nextEvent = (s.nextEvent === undefined ? 420 : s.nextEvent) - dt) <= 0) { s.event = makeEvent(s); s.nextEvent = 360 + rand(s) * 360; }
+    if (s.auto && s.unlocks.fleetmgr && (s.autoT = (s.autoT || 0) + dt) >= 3) { s.autoT = 0; autoBuy(s); }
+  }
   // breakdowns and repairs
   if (!quiet) {
     const w = working(s), cr = crew(s, w);
     TRUCK_ORDER.forEach(k => {
       for (let i = 0; i < w[k]; i++) if (rand(s) < BASE.breakdown * m.brk * (i < cr[k].vet ? 0.5 : 1) * dt) {
-        const total = BASE.repair * m.repair / (1 + 0.5 * s.mechanics);
+        const total = BASE.repair * m.repair / (1 + 0.5 * mechPower(s));
         s.nid = (s.nid || 0) + 1;
         s.down.push({ id: 'd' + s.nid, type: k, left: total, total, where: STREETS[Math.floor(rand(s) * STREETS.length)] });
         note(s, 'Roadcall: ' + TRUCKS[k].name.toLowerCase() + ' down on ' + s.down[s.down.length - 1].where + '.', 'bad');
       }
     });
   }
-  for (let i = s.down.length - 1; i >= 0; i--) { s.down[i].left -= dt; if (s.down[i].left <= 0) { s.down.splice(i, 1); s.stats.roadcalls++; } }
+  for (let i = s.down.length - 1; i >= 0; i--) { s.down[i].left -= dt; if (s.down[i].left <= 0) { s.down.splice(i, 1); s.stats.roadcalls++; count(s, 'roadcalls'); } }
 
   const e = economy(s);
   // customers: signed from the open market, faster with a good name; lost when service is poor
@@ -622,7 +692,7 @@ function tick(s, dt, quiet) {
   });
   // reputation drifts toward how well you serve
   const ratio = e.totalCust > 0 ? e.totalMissed / e.totalCust : 0;
-  const target = ratio > 0 ? Math.max(5, 75 - 160 * RG.down * ratio) : 75 + Math.min(25, s.mechanics * 2 + lvl(s.software, 'portal') * 2 + s.marketing);
+  const target = ratio > 0 ? Math.max(5, 75 - 160 * RG.down * ratio) : 75 + Math.min(25, mechPower(s) * 2 + lvl(s.software, 'portal') * 2 + s.marketing);
   s.rep += (target - s.rep) * Math.min(1, 0.02 * (target > s.rep ? RG.up : RG.down) * dt);
   // in the tougher regions, a reputation in the gutter for too long gets you run out (only while you are playing)
   if (RG.ban && !quiet) {
@@ -631,7 +701,7 @@ function tick(s, dt, quiet) {
   }
   // money
   const got = e.net * dt;
-  s.cash += got; if (e.income > 0) s.earned += e.income * dt;
+  s.cash += got; if (e.income > 0) { s.earned += e.income * dt; count(s, 'earned', e.income * dt); }
   if (s.cash < 0) s.cash = 0;
   s.stats.bestNet = Math.max(s.stats.bestNet, e.net);
   // recycling prices wander
@@ -647,6 +717,84 @@ function tick(s, dt, quiet) {
     if (s.offer) { s.offer.left -= dt; if (s.offer.left <= 0) s.offer = null; }
     else if ((s.nextOffer -= dt) <= 0) { s.offer = makeOffer(s); s.nextOffer = 150 + rand(s) * 150; }
   }
+}
+
+/* ---------- daily goals (Nov 27) ----------
+   Three small goals a day, picked from the date. Progress is counted on the Legacy (so it survives selling and
+   switching regions). Each finished goal pays 10 minutes of double income; finishing all three keeps a streak going. */
+function count(s, k, n) { const c = s.legacy.counts = s.legacy.counts || {}; c[k] = (c[k] || 0) + (n === undefined ? 1 : n); }
+const DAILY_REWARD = 600;
+const DAILIES = {
+  trucks:   { icon: 'truck', text: n => 'Buy ' + n + ' trucks', k: 'bought', n: s => Math.max(2, Math.round(truckCount(s) * 0.1)) },
+  drivers:  { icon: 'people', text: n => 'Hire ' + n + ' drivers', k: 'hired', n: s => Math.max(2, Math.round(s.drivers * 0.1)) },
+  earn:     { icon: 'cash', text: n => 'Earn ' + fmtMoney(n), k: 'earned', n: s => { const v = Math.max(2000, economy(s).income / fx(s, 'rev') * 600); const p = Math.pow(10, Math.floor(Math.log10(v))); return Math.ceil(v / p) * p; } },
+  taps:     { icon: 'hand', text: n => 'Ride along ' + n + ' times', k: 'taps', n: () => 100 },
+  roadcalls:{ icon: 'wrench', text: n => 'Get ' + n + ' trucks back from roadcalls', k: 'roadcalls', n: s => truckCount(s) >= 10 ? 3 : 0 },
+  contracts:{ icon: 'pen', text: n => 'Sign ' + n + ' contract' + (n > 1 ? 's' : ''), k: 'contracts', n: s => truckCount(s) >= 3 ? 1 : 0 },
+  trained:  { icon: 'star', text: n => 'Train ' + n + ' drivers or mechanics', k: 'trained', n: s => s.drivers >= 10 || s.mechanics >= 3 ? 2 : 0 }
+};
+/* Today's goals for the date key (YYYY-MM-DD, the player's own calendar day). Made the first time a day is asked for. */
+function daily(s, key) {
+  const L = s.legacy, d = L.daily;
+  if (d && d.key === key) return d;
+  let h = 0; for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const ids = Object.keys(DAILIES).filter(id => DAILIES[id].n(s) > 0), pick = [];
+  while (pick.length < 3 && ids.length) { h = (h * 1103515245 + 12345) >>> 0; pick.push(ids.splice(h % ids.length, 1)[0]); }
+  const c = L.counts || {};
+  if (!(d && d.key === prevDay(key) && d.goals.every(g => g.claimed))) L.streak = 0;   // missed a day: the streak starts over
+  L.daily = { key, goals: pick.map(id => { const D = DAILIES[id]; return { id, goal: D.n(s), base: c[D.k] || 0, claimed: false }; }) };
+  return L.daily;
+}
+function prevDay(key) { const t = new Date(key + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() - 1); return t.toISOString().slice(0, 10); }
+function dailyProgress(s, g) { const D = DAILIES[g.id], c = s.legacy.counts || {}; return Math.min(g.goal, (c[D.k] || 0) - g.base); }
+
+/* ---------- random events (Nov 27) ----------
+   Every 6 to 12 minutes of play a call comes in. Most are a choice; each changes things for a few minutes. */
+const income = s => Math.max(1, economy(s).income);
+const EVENTS = {
+  storm: { title: t => 'Storm cleanup in ' + t, about: 'A storm blew through. The county pays well for debris runs, but the extra work is hard on the trucks.',
+    take: 'Run the cleanup', effect: 'For 3 minutes: +60% revenue, twice the breakdowns.',
+    yes(s) { s.fx = { id: 'storm', rev: 1.6, brk: 2, left: 180, total: 180, label: 'Storm cleanup', done: 'Storm cleanup finished.' }; } },
+  holiday: { title: () => 'Holiday trash surge', about: 'Boxes, wrapping paper and leftovers everywhere. Customers will tip for an extra pickup.',
+    take: 'Add extra runs', effect: 'For 2 minutes: +40% revenue. Costs a day of fuel up front.',
+    cost: s => Math.ceil(economy(s).fuel * 60 + 50),
+    yes(s) { s.fx = { id: 'holiday', rev: 1.4, left: 120, total: 120, label: 'Holiday surge', done: 'Holiday surge is over.' }; } },
+  bid: { title: t => t + ' puts its city contract out to bid', about: 'Win it and every resident hears your name. Lose it and the bid fee is gone.',
+    take: 'Place a bid', effect: '60% chance: +10 reputation and a bonus of 10 minutes of income.',
+    cost: s => Math.ceil(income(s) * 120),
+    yes(s, ev) { if (rand(s) < 0.6) { const b = Math.ceil(income(s) * 600); s.cash += b; s.earned += b; s.rep = Math.min(100, s.rep + 10); count(s, 'contracts'); s.stats.contracts++; note(s, 'Won the ' + ev.town + ' city contract. +' + fmtMoney(b) + '.', 'good'); return 'Won it! +' + fmtMoney(b) + '.'; } note(s, 'Lost the ' + ev.town + ' bid to a cheaper hauler.', 'bad'); return 'Lost the bid this time.'; } },
+  fuel: { title: () => 'Diesel prices spike', about: 'Prices at the pump just jumped. Your supplier will lock in last week\'s price for a fee.',
+    take: 'Lock the price', effect: 'Pass, and fuel costs triple for 4 minutes.',
+    cost: s => Math.ceil(economy(s).fuel * 90 + 50),
+    yes(s) { note(s, 'Locked in the old fuel price.'); }, no(s) { s.fx = { id: 'fuel', fuel: 3, left: 240, total: 240, label: 'Diesel spike', done: 'Diesel prices are back to normal.' }; } },
+  scrap: { title: () => 'A mill wants your recycling', about: 'A paper mill is short and paying over market for sorted material.',
+    need: s => s.unlocks.recycling, take: 'Sell to the mill', effect: 'Recycling price jumps 40% right now.',
+    yes(s) { s.price = Math.min(1.9, s.price + 0.4); s.stats.maxPrice = Math.max(s.stats.maxPrice, s.price); } },
+  press: { title: t => 'The ' + t + ' paper wants a story', about: 'A reporter is riding along tomorrow. A good story brings sign-ups.',
+    take: 'Give the tour', effect: 'For 3 minutes: customers sign up three times as fast.',
+    yes(s) { s.fx = { id: 'press', growth: 3, left: 180, total: 180, label: 'In the news', done: 'The news story has run its course.' }; } }
+};
+function makeEvent(s) {
+  const ids = Object.keys(EVENTS).filter(id => !EVENTS[id].need || EVENTS[id].need(s)), id = ids[Math.floor(rand(s) * ids.length)];
+  return { id, town: town(s, Math.floor(rand(s) * s.towns)).name, left: 60, cost: EVENTS[id].cost ? EVENTS[id].cost(s) : 0 };
+}
+
+/* ---------- fleet manager (Nov 27) ----------
+   Once unlocked and switched on, every few seconds: drivers for parked trucks, a truck for any service that is
+   missing pickups or nearly full, a yard when the yards are full. It only spends what is left above a reserve
+   of a quarter of the cash, so it never empties the bank. */
+function autoBuy(s) {
+  const floor = s.cash * 0.25, ok = c => s.cash - c >= floor;
+  for (let n = 0; n < 20 && needDrivers(s) > s.drivers && ok(price.driver(s)); n++) act.hireDriver(s);
+  const e = economy(s), mk = market(s);
+  ['res', 'com', 'ro'].forEach(k => {
+    if (SERVICES[k].unlock && !s.unlocks[SERVICES[k].unlock]) return;
+    if (e.cap[k] >= Math.min(mk[k], s.cust[k] * 1.05 + 1)) return;
+    if (truckCount(s) >= slots(s)) { if (ok(price.yard(s))) act.buyYard(s); return; }
+    let best = null;
+    TRUCK_ORDER.forEach(t => { const T = TRUCKS[t]; if (T.svc !== k || (T.unlock && !s.unlocks[T.unlock])) return; const v = T.cap / price.truck(s, t); if (!best || v > best.v) best = { t, v }; });
+    if (best && ok(price.truck(s, best.t) + price.driver(s))) { act.buyTruck(s, best.t); if (needDrivers(s) > s.drivers) act.hireDriver(s); s.stats.autoBuys = (s.stats.autoBuys || 0) + 1; }
+  });
 }
 
 /* Regions (Nov 11) */
@@ -736,12 +884,16 @@ tiers('town', (v, i) => ['Next town over', 'Three towns', 'County-wide', 'City c
 tiers('net', (v, i) => ['In the black', 'Hundred a second', 'Thousand a second', 'Money printer', 'Firehose'][i], v => 'Make ' + fmtMoney(v) + ' a second, after costs.', [10, 100, 1000, 1e5, 1e7], s => s.stats.bestNet, 'chart');
 tiers('tap', (v, i) => ['Still hops on the back', 'Callused hands', 'Never left the truck'][i], v => 'Ride along ' + fmt(v) + ' times.', [100, 1000, 10000], s => s.stats.taps, 'hand');
 tiers('road', (v, i) => ['First roadcall', 'Shop regular', 'Seen it all'][i], v => 'Get ' + v + ' trucks back on the road.', [1, 25, 250], s => s.stats.roadcalls, 'wrench');
+tiers('mjour', (v, i) => ['Signed off', 'Full shop', 'Master class'][i], v => 'Have ' + v + ' journeyman or master mechanics.', [1, 10, 30], s => (s.mjour || 0) + (s.mmaster || 0), 'wrench');
+tiers('mmaster', (v, i) => ['Master mechanic', 'Master shop', 'Legendary shop'][i], v => 'Have ' + v + ' master mechanics.', [1, 10, 25], s => s.mmaster || 0, 'wrench');
+tiers('daily', (v, i) => ['Clocked in', 'Regular shift', 'Never misses a day'][i], v => 'Finish all three daily goals ' + v + ' days in a row.', [1, 7, 30], s => s.legacy.bestStreak || 0, 'check');
+tiers('event', (v, i) => ['Took the call', 'Crisis manager', 'Seen every storm'][i], v => 'Say yes to ' + v + ' calls.', [1, 25, 100], s => s.stats.events || 0, 'bolt');
 tiers('mech', (v, i) => ['Grease monkey', 'Real shop', 'Fleet maintenance'][i], v => 'Employ ' + v + ' mechanics.', [1, 5, 15], s => s.mechanics, 'wrench');
 tiers('deal', (v, i) => ['First contract', 'Deal maker', 'Closer'][i], v => 'Sign ' + v + ' contracts.', [1, 10, 50], s => s.stats.contracts, 'pen');
 tiers('yard', (v, i) => ['Off the driveway', 'Three yards', 'Yards everywhere'][i], v => 'Open ' + v + ' yards.', [1, 3, 10], s => s.yards, 'yard');
 tiers('perfect', (v, i) => ['Nobody missed', 'Clean week', 'Reliable', 'Never miss'][i], v => 'Have ' + v + ' days with no missed pickups (100+ customers).', [1, 7, 30, 200], s => s.stats.perfectDays, 'check');
 tiers('sale', (v, i) => ['Sold it', 'Serial founder', 'Dynasty'][i], v => 'Sell the company ' + v + ' time' + (v > 1 ? 's' : '') + '.', [1, 3, 10], s => s.legacy.sales, 'star');
-[['commercial', 'Open for business'], ['rolloff', 'Box drop'], ['arms', 'Look, no hands'], ['recycling', 'Blue carts'], ['mrf', 'Sort it out'], ['transfer', 'Middle man'], ['landfill', 'King of the hill'], ['cng', 'Clean air'], ['compost', 'Green carts']].forEach(([k, n]) =>
+[['forks', 'Forklift certified'], ['fleetmgr', 'Delegator'], ['commercial', 'Open for business'], ['rolloff', 'Box drop'], ['arms', 'Look, no hands'], ['recycling', 'Blue carts'], ['mrf', 'Sort it out'], ['transfer', 'Middle man'], ['landfill', 'King of the hill'], ['cng', 'Clean air'], ['compost', 'Green carts']].forEach(([k, n]) =>
   ACH.push({ id: 'u_' + k, group: 'unlock', name: n, desc: 'Get ' + UNLOCKS[k].name + '.', goal: 1, get: s => s.unlocks[k] ? 1 : 0, icon: 'key' }));
 ACH.push({ id: 'move1', group: 'region', name: 'Hit the road', desc: 'Move the company to a new region.', goal: 1, get: s => s.stats.moves || 0, icon: 'map' });
 ACH.push({ id: 'region3', group: 'region', name: 'Out west', desc: 'Run a company in the High Plains.', goal: 1, get: s => s.legacy.regions && s.legacy.regions.plains ? 1 : 0, icon: 'map' });
@@ -790,8 +942,8 @@ function load(str) {
 const exportCode = s => (typeof btoa === 'function' ? btoa(unescape(encodeURIComponent(save(s)))) : Buffer.from(save(s)).toString('base64'));
 const importCode = c => load(typeof atob === 'function' ? decodeURIComponent(escape(atob(c.trim()))) : Buffer.from(c.trim(), 'base64').toString());
 
-const VERSION = '1.1.0', PRIVACY_URL = 'https://mhelton1.github.io/Trash-Tycoon/privacy-policy.html';
-const api = { VERSION, PRIVACY_URL, SERVICES, TRUCKS, TRUCK_ORDER, TOWNS, townDef, town, REGIONS, BAN, region, MANAGER, SUPER, YARD_TIERS, yardTier, superCover, awaySpeed, lockLeft, isDefaultName, REGION_KEYS, SOFTWARE, UNLOCKS, LEGACY, BASE, GRADES, TAU, ACH, STREETS, crew, gradeCount, wagesPerSec,
+const VERSION = '1.2.0', PRIVACY_URL = 'https://mhelton1.github.io/Trash-Tycoon/privacy-policy.html';
+const api = { VERSION, PRIVACY_URL, SERVICES, TRUCKS, TRUCK_ORDER, TOWNS, townDef, town, REGIONS, BAN, region, MANAGER, SUPER, MGRADES, EVENTS, DAILIES, DAILY_REWARD, daily, dailyProgress, autoBuy, fx, mechCount, mechPower, bulkPrice, YARD_TIERS, yardTier, superCover, awaySpeed, lockLeft, isDefaultName, REGION_KEYS, SOFTWARE, UNLOCKS, LEGACY, BASE, GRADES, TAU, ACH, STREETS, crew, gradeCount, wagesPerSec,
   fresh, tick, catchUp, economy, working, capacity, market, slots, truckCount, needDrivers, mults, tapValue, price, act, starsFor,
   checkAch, nextGoals, makeOffer, fmt, fmtMoney, save, load, exportCode, importCode, lvl };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TT = api;
@@ -911,6 +1063,34 @@ window.Money = {
 if (native) window.addEventListener('DOMContentLoaded', () => { startShop(); startAds(); });
 })();
 
+/* "Routes stopped" reminder (Nov 27). Off until the player switches it on in Company > Settings, which is when
+   Android asks for permission to post notifications. When the game goes to the background it schedules one
+   notice for the moment away earnings hit their time limit, and cancels it when the game comes back. */
+(function () {
+'use strict';
+const cap = window.Capacitor, KEY = 'idle-roundsman-reminder';
+const native = !!(cap && cap.isNativePlatform && cap.isNativePlatform() && cap.registerPlugin);
+const LN = native ? cap.registerPlugin('LocalNotifications') : null, ID = 1;
+let on = false; try { on = localStorage.getItem(KEY) === '1'; } catch (e) { /* private mode */ }
+const save = v => { on = v; try { localStorage.setItem(KEY, v ? '1' : '0'); } catch (e) { /* private mode */ } };
+async function enable() {
+  if (!LN) return 'Reminders work in the phone app.';
+  try {
+    let p = await LN.checkPermissions(); if (p.display !== 'granted') p = await LN.requestPermissions();
+    if (p.display !== 'granted') { save(false); return 'Notifications are turned off for Idle Roundsman in your phone settings.'; }
+    save(true); return '';
+  } catch (e) { return 'Could not turn on reminders.'; }
+}
+function disable() { save(false); cancel(); }
+function cancel() { if (LN) LN.cancel({ notifications: [{ id: ID }] }).catch(() => {}); }
+/* at: when the routes stop (ms since 1970); hours: the away limit, for the message */
+function schedule(at, hours) {
+  if (!LN || !on || at < Date.now() + 60000) return;
+  LN.schedule({ notifications: [{ id: ID, title: 'Your routes have stopped', body: 'Your crews ran ' + hours + ' hours and parked the trucks. Open Idle Roundsman to get them rolling again.', schedule: { at: new Date(at), allowWhileIdle: true } }] }).catch(() => {});
+}
+window.Reminder = { native, get on() { return on; }, enable, disable, schedule, cancel };
+})();
+
 </script>
 <script>
 /* Idle Roundsman screens. Each tab is built once; small "binds" refresh the numbers four times a second,
@@ -920,6 +1100,8 @@ if (native) window.addEventListener('DOMContentLoaded', () => { startShop(); sta
 const T = window.TT, $ = s => document.querySelector(s);
 const KEY = 'trash-tycoon-save-v1'; // kept from the game's first name so existing saves carry over
 const money = T.fmtMoney, num = T.fmt, M = window.Money;
+/* the player's own calendar day, for daily goals */
+const dayKey = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const clock = sec => { sec = Math.ceil(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), x = sec % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 let S, shownRegion = 0, tab = 'route', binds = {}, sections = {}, bid = 0, lastFrame = Date.now(), newTrophies = 0;
 
@@ -983,6 +1165,19 @@ function buyBtn(label, cost, a, x, why) {
   })}></button>`;
 }
 
+/* Bulk buttons for trucks and drivers follow the Fleet tab's x1 / x10 / Max switch.
+   For drivers, Max means "fill every parked truck". */
+let buyMode = '1'; try { buyMode = localStorage.getItem(KEY + '-buy') || '1'; } catch (e) { /* private mode */ }
+const bulkN = kind => buyMode === 'max' ? (kind === 'driver' ? 'need' : 'max') : buyMode;
+function bulkBtn(label, kind, a, x, why) {
+  return `<button class="btn" data-a="${a}"${x !== undefined ? ` data-x="${x}"` : ''} ${B(() => {
+    const w = why ? why() : ''; if (w) return { h: esc(w), dis: true, cls: 'btn' };
+    const b = T.bulkPrice(S, kind, bulkN(kind)), many = b.count > 1 || buyMode !== '1';
+    if (!b.count) return { h: esc(label) + `<small>${kind === 'driver' && buyMode === 'max' ? 'all trucks have one' : money(b.next)}</small>`, dis: kind === 'driver' && buyMode === 'max' || S.cash < b.next, cls: 'btn' };
+    return { h: esc(label) + (many ? ' ×' + b.count : '') + `<small>${money(b.cost)}</small>`, dis: S.cash < b.cost, cls: 'btn' };
+  })}></button>`;
+}
+
 /* ---------- header and tabs ---------- */
 function header() {
   $('#top').innerHTML = `<div class="row"><div class="co" ${B(() => S.name || 'Your hauling company')}></div><div class="day" ${B(() => 'Day ' + Math.floor(S.day))}></div></div>
@@ -1005,12 +1200,12 @@ function show(k, keepScroll) {
 }
 
 /* ---------- the street scene ---------- */
-const COLORS = { pickup: '#8F6F1F', rear: 'var(--body)', side: '#1F6F8C', front: '#7A3E8C', roll: '#A8401A' };
+const COLORS = { pickup: '#8F6F1F', rear: 'var(--body)', side: '#1F6F8C', front: '#7A3E8C', afront: '#4E3E9C', roll: '#A8401A' };
 function truckSvg(k) {
   const c = COLORS[k];
   if (k === 'pickup') return `<rect x="0" y="10" width="28" height="12" rx="2" fill="${c}"/><rect x="28" y="4" width="14" height="18" rx="3" fill="var(--cab)"/><rect x="32" y="7" width="7" height="6" rx="1" fill="var(--sky)"/><rect x="-26" y="12" width="22" height="9" rx="1" fill="var(--house)"/><circle cx="8" cy="23" r="4" fill="#222"/><circle cx="34" cy="23" r="4" fill="#222"/><circle cx="-15" cy="23" r="3.5" fill="#222"/>`;
   const h = k === 'roll' ? 12 : 18;
-  return `<rect x="0" y="${22 - h}" width="44" height="${h}" rx="3" fill="${c}"/><rect x="44" y="2" width="16" height="20" rx="3" fill="var(--cab)"/><rect x="48" y="5" width="9" height="7" rx="1" fill="var(--sky)"/>${k === 'front' ? '<rect x="58" y="0" width="3" height="10" fill="#555"/>' : ''}${k === 'side' ? '<rect x="18" y="0" width="4" height="8" fill="#555"/>' : ''}<circle cx="10" cy="23" r="4.5" fill="#222"/><circle cx="34" cy="23" r="4.5" fill="#222"/><circle cx="52" cy="23" r="4.5" fill="#222"/>`;
+  return `<rect x="0" y="${22 - h}" width="44" height="${h}" rx="3" fill="${c}"/><rect x="44" y="2" width="16" height="20" rx="3" fill="var(--cab)"/><rect x="48" y="5" width="9" height="7" rx="1" fill="var(--sky)"/>${k === 'front' || k === 'afront' ? '<rect x="58" y="0" width="3" height="10" fill="#555"/>' : ''}${k === 'afront' ? '<rect x="20" y="6" width="6" height="4" fill="#ddd"/>' : ''}${k === 'side' ? '<rect x="18" y="0" width="4" height="8" fill="#555"/>' : ''}<circle cx="10" cy="23" r="4.5" fill="#222"/><circle cx="34" cy="23" r="4.5" fill="#222"/><circle cx="52" cy="23" r="4.5" fill="#222"/>`;
 }
 /* Each region has its own street. Everything sits above the road line (y 86). */
 function backdrop(id) {
@@ -1047,7 +1242,7 @@ function backdrop(id) {
   return h;
 }
 function scene() {
-  const gold = M.supporter, R = T.region(S), w = T.working(S), list = []; ['side', 'rear', 'front', 'roll', 'pickup'].forEach(k => { for (let i = 0; i < w[k] && list.length < 5; i++) list.push(k); });
+  const gold = M.supporter, R = T.region(S), w = T.working(S), list = []; ['side', 'afront', 'rear', 'front', 'roll', 'pickup'].forEach(k => { for (let i = 0; i < w[k] && list.length < 5; i++) list.push(k); });
   const dur = Math.max(7, 16 - list.length * 1.5);
   const trucks = list.map((k, i) => `<g class="truck" style="--dur:${dur}s;animation-delay:-${(i * dur / Math.max(1, list.length)).toFixed(2)}s"><g transform="translate(0 ${i % 2 ? 98 : 84})">${truckSvg(k)}</g></g>`).join('');
   return `<div class="scene t-${R.id}" aria-hidden="true"${gold ? ' style="--cab:#C9A13B"' : ''}><svg viewBox="0 0 360 132" preserveAspectRatio="xMidYMid slice"><rect y="70" width="360" height="16" fill="var(--grass)"/>${backdrop(R.id)}<rect y="86" width="360" height="46" fill="var(--road)"/><path d="M0 110h360" stroke="var(--panel)" stroke-width="2" stroke-dasharray="14 12" opacity=".7"/>${trucks}</svg><i class="tint"></i><span class="lbl">${esc(T.town(S, S.towns - 1).name)}${S.towns > 1 ? ' and ' + (S.towns - 1) + ' more' : ''} · ${esc(R.name)}</span></div>`;
@@ -1087,6 +1282,15 @@ const VIEWS = {
         <button class="btn" data-a="boostAsk" ${B(() => { const full = S.boost > T.BASE.boostMax - T.BASE.boostSecs; if (full) return { h: 'Full<small>2 h banked</small>', dis: true };
           if (M.supporter) return { h: 'Add 30 min<small>Supporter</small>', dis: false }; return M.canReward ? { h: 'Watch ad<small>+30 min</small>', dis: false } : { h: 'Ad loading', dis: true }; })}></button></div></div>`) +
       `<div class="card warn" ${B(() => { const t = tip(); return { show: !!t, t }; })}></div>` +
+      SEC(() => S.event ? S.event.id + S.event.town : '', () => { if (!S.event) return ''; const E = T.EVENTS[S.event.id], ev = S.event;
+        return `<div class="card offer"><div class="small muted">Phone call</div><h3>${esc(E.title(ev.town))}</h3><div class="meta">${esc(E.about)}</div><div class="meta"><b>${esc(E.effect)}</b></div>
+        <div class="meta muted" ${B(() => S.event ? 'Decide in ' + Math.ceil(S.event.left) + 's.' : '')}></div>
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" data-a="eventYes" ${B(() => S.event ? { h: esc(E.take) + (S.event.cost ? '<small>' + money(S.event.cost) + '</small>' : ''), dis: S.cash < (S.event.cost || 0) } : { dis: true })}></button><button class="btn ghost" data-a="eventNo">Pass</button></div></div>`; }) +
+      SEC(() => S.fx ? S.fx.id : '', () => !S.fx ? '' : `<div class="card"><div class="item"><div class="ic">${ic('bolt')}</div><div class="grow"><h3>${esc(S.fx.label)}</h3><div class="bar ${S.fx.id === 'fuel' ? 'bad' : 'good'}"><i ${B(() => ({ w: S.fx ? 100 * S.fx.left / S.fx.total : 0 }))}></i></div><div class="about" ${B(() => S.fx ? clock(S.fx.left) + ' left' : 'Over')}></div></div></div></div>`) +
+      `<h2>Today's goals <span class="pill" ${B(() => { const L = S.legacy; return L.streak ? L.streak + '-day streak' : 'new streak'; })}></span></h2>` +
+      SEC(() => { const d = T.daily(S, dayKey()); return d.key + d.goals.map(g => g.claimed ? 1 : 0).join(''); }, () => T.daily(S, dayKey()).goals.map((g, i) => { const D = T.DAILIES[g.id];
+        return `<div class="card"><div class="item"><div class="ic">${ic(D.icon)}</div><div class="grow"><h3>${esc(D.text(g.goal))}</h3><div class="bar good"><i ${B(() => ({ w: 100 * Math.max(0, T.dailyProgress(S, g)) / g.goal }))}></i></div><div class="about" ${B(() => g.claimed ? 'Done for today.' : num(Math.max(0, T.dailyProgress(S, g))) + ' of ' + num(g.goal) + '. Pays 10 minutes of double income.')}></div></div>
+        <button class="btn" data-a="claimDaily" data-x="${i}" ${B(() => g.claimed ? { h: 'Done', dis: true, cls: 'btn done' } : { h: 'Claim<small>2× 10 min</small>', dis: T.dailyProgress(S, g) < g.goal, cls: 'btn' })}></button></div></div>`; }).join('')) +
       SEC(() => S.offer ? 'o' + S.offer.title : '', () => !S.offer ? '' : `<div class="card offer"><div class="small muted">Contract offer</div><h3>${esc(S.offer.title)}</h3>
         <div class="meta">${num(S.offer.qty)} ${T.SERVICES[S.offer.svc].unit} at once, plus a ${money(S.offer.bonus)} signing bonus.</div>
         <div class="meta muted" ${B(() => S.offer ? 'Needs room on your trucks for all of them. Offer ends in ' + Math.ceil(S.offer.left) + 's.' : '')}></div>
@@ -1103,15 +1307,17 @@ const VIEWS = {
     const locked = T.TRUCK_ORDER.filter(k => visible.indexOf(k) < 0);
     return `<div class="grid2"><div class="card stat"><div class="v num" ${B(() => T.truckCount(S) + ' / ' + T.slots(S))}></div><div class="l">trucks in your yards</div></div>
       <div class="card stat"><div class="v num" ${B(() => (S.drivers + 1) + ' / ' + T.truckCount(S))}></div><div class="l">drivers (you drive one)</div></div></div>
-      <h2>Trucks</h2>` + visible.map(k => { const D = T.TRUCKS[k]; return `<div class="card"><div class="item"><div class="ic">${ic('truck')}</div><div class="grow"><h3>${esc(D.name)} <span class="pill num" ${B(() => '× ' + S.trucks[k])}></span></h3>
+      ${S.unlocks.fleetmgr ? `<div class="card"><div class="item"><div class="ic">${ic('people')}</div><div class="grow"><h3>Fleet manager</h3><div class="about">Buys trucks where pickups are short, hires drivers for parked trucks, and opens yards when they fill up. Always keeps a quarter of your cash in the bank.</div></div><button class="switch" data-a="autoToggle" ${B(() => ({ press: !!S.auto, t: S.auto ? 'On' : 'Off' }))}></button></div></div>` : ''}
+      <div class="split" style="margin:14px 2px 6px"><h2 style="margin:0">Trucks</h2><span class="seg">${[['1', '×1'], ['10', '×10'], ['max', 'Max']].map(([m, l]) => `<button data-a="buyMode" data-x="${m}" ${B(() => ({ press: buyMode === m }))}>${l}</button>`).join('')}</span></div>` + visible.map(k => { const D = T.TRUCKS[k]; return `<div class="card"><div class="item"><div class="ic">${ic('truck')}</div><div class="grow"><h3>${esc(D.name)} <span class="pill num" ${B(() => '× ' + S.trucks[k])}></span></h3>
         <div class="about">${esc(D.about)}</div><div class="meta num" ${B(() => { const w = T.working(S)[k], m = T.mults(S); return { h: `Each reaches ${num(D.cap * m.cap)} ${T.SERVICES[D.svc].unit}. ` + (S.trucks[k] > w ? `<span class="pill bad">${S.trucks[k] - w} not running</span>` : (S.trucks[k] ? `${w} running` : '')) }; })}></div></div>
-        ${buyBtn('Buy', () => T.price.truck(S, k), 'buyTruck', k, () => T.truckCount(S) >= T.slots(S) ? 'Yard full' : '')}</div></div>`; }).join('') +
+        ${bulkBtn('Buy', 'truck:' + k, 'bulkTruck', k, () => T.truckCount(S) >= T.slots(S) ? 'Yard full' : '')}</div></div>`; }).join('') +
       (locked.length ? `<div class="muted small" style="margin:-2px 2px 10px">More trucks open with: ${locked.map(k => esc(T.UNLOCKS[T.TRUCKS[k].unlock].name)).join(', ')} (Office tab).</div>` : '') +
       `<h2>People and places</h2>
-      <div class="card"><div class="item"><div class="ic">${ic('people')}</div><div class="grow"><h3>Drivers <span class="pill num" ${B(() => '× ' + S.drivers)}></span></h3><div class="about" ${B(() => 'Rookies cost ' + money(T.GRADES.rookie.wage * T.mults(S).wage, 2) + '/s in wages. ' + (T.needDrivers(S) > S.drivers ? (T.needDrivers(S) - S.drivers) + ' truck(s) need a driver.' : T.needDrivers(S) < S.drivers ? 'You have ' + (S.drivers - T.needDrivers(S)) + ' spare.' : 'Every truck has a driver.'))}></div></div>${buyBtn('Hire', () => T.price.driver(S), 'hireDriver')}</div></div>
+      <div class="card"><div class="item"><div class="ic">${ic('people')}</div><div class="grow"><h3>Drivers <span class="pill num" ${B(() => '× ' + S.drivers)}></span></h3><div class="about" ${B(() => 'Rookies cost ' + money(T.GRADES.rookie.wage * T.mults(S).wage, 2) + '/s in wages. ' + (T.needDrivers(S) > S.drivers ? (T.needDrivers(S) - S.drivers) + ' truck(s) need a driver.' : T.needDrivers(S) < S.drivers ? 'You have ' + (S.drivers - T.needDrivers(S)) + ' spare.' : 'Every truck has a driver.'))}></div></div>${bulkBtn('Hire', 'driver', 'bulkDriver')}</div></div>
       ` + ['pro', 'vet'].map(g => { const G = T.GRADES[g]; return `<div class="card"><div class="item"><div class="ic">${ic(g === 'vet' ? 'star' : 'people')}</div><div class="grow"><h3>${G.name} drivers <span class="pill num" ${B(() => '× ' + T.gradeCount(S, g))}></span></h3><div class="about" ${B(() => G.about + ' Train one ' + T.GRADES[G.from].name.toLowerCase() + ' at a time. ' + money(G.wage * T.mults(S).wage, 2) + '/s in wages.')}></div></div>${buyBtn('Train', () => T.price.train(S, g), 'train', g, () => S.drivers < G.needs ? 'At ' + G.needs + ' drivers' : T.gradeCount(S, G.from) < 1 ? 'No ' + T.GRADES[G.from].name.toLowerCase() + 's' : '')}</div></div>`; }).join('') + `
       <div class="card"><div class="item"><div class="ic">${ic('people')}</div><div class="grow"><h3>Route supervisors <span class="pill num" ${B(() => '× ' + (S.supers || 0))}></span></h3><div class="about" ${B(() => 'Each looks after ' + T.SUPER.covers + ' drivers: +' + Math.round(T.SUPER.boost * 100) + '% stops and ' + Math.round(T.SUPER.brk * 100) + '% fewer breakdowns for the drivers they cover. Now covering ' + Math.round(T.superCover(S) * 100) + '%. ' + money(T.SUPER.wage * T.mults(S).wage, 2) + '/s each.')}></div></div>${buyBtn('Hire', () => T.price.supervisor(S), 'hireSupervisor', undefined, () => S.drivers < T.SUPER.needs ? 'At ' + T.SUPER.needs + ' drivers' : '')}</div></div>
-      <div class="card"><div class="item"><div class="ic">${ic('wrench')}</div><div class="grow"><h3>Mechanics <span class="pill num" ${B(() => '× ' + S.mechanics)}></span></h3><div class="about">Fewer breakdowns and much faster repairs. ${money(T.BASE.mechWage, 2)}/s each.</div></div>${buyBtn('Hire', () => T.price.mechanic(S), 'hireMechanic')}</div></div>
+      <div class="card"><div class="item"><div class="ic">${ic('wrench')}</div><div class="grow"><h3>Mechanics <span class="pill num" ${B(() => '× ' + S.mechanics)}></span></h3><div class="about" ${B(() => 'Fewer breakdowns and much faster repairs. Apprentices cost ' + money(T.MGRADES.apprentice.wage * T.mults(S).wage, 2) + '/s each. Your shop does the work of ' + num(T.mechPower(S), 1) + ' mechanics.')}></div></div>${buyBtn('Hire', () => T.price.mechanic(S), 'hireMechanic')}</div></div>
+      ` + ['jour', 'master'].map(g => { const G = T.MGRADES[g], from = T.MGRADES[G.from].name.toLowerCase(); return `<div class="card"><div class="item"><div class="ic">${ic(g === 'master' ? 'star' : 'wrench')}</div><div class="grow"><h3>${G.name} mechanics <span class="pill num" ${B(() => '× ' + T.mechCount(S, g))}></span></h3><div class="about" ${B(() => G.about + ' Train one ' + from + ' at a time. ' + money(G.wage * T.mults(S).wage, 2) + '/s in wages.')}></div></div>${buyBtn('Train', () => T.price.trainMech(S, g), 'trainMech', g, () => S.mechanics < G.needs ? 'At ' + G.needs + ' mechanics' : T.mechCount(S, G.from) < 1 ? 'No ' + from + 's' : '')}</div></div>`; }).join('') + `
       <div class="card"><div class="item"><div class="ic">${ic('yard')}</div><div class="grow"><h3>Yards <span class="pill num" ${B(() => '× ' + S.yards)}></span></h3><div class="about">${S.yards ? '' : 'Your driveway holds ' + T.BASE.drivewaySlots + ' trucks. '}Each yard parks ${T.yardTier(S).slots} more.</div></div>${buyBtn('Open', () => T.price.yard(S), 'buyYard')}</div></div>
       <div class="card"><div class="item"><div class="ic">${ic('yard')}</div><div class="grow"><h3>Yard level <span class="pill" ${B(() => esc(T.yardTier(S).name))}></span></h3><div class="about" ${B(() => { const nx = T.YARD_TIERS[(S.yardLvl || 0) + 1]; return nx ? 'Next: ' + nx.name + '. ' + nx.about + ' Every yard is upgraded at once.' : 'Your yards are as big as they get.'; })}></div></div>${buyBtn('Upgrade', () => T.YARD_TIERS[(S.yardLvl || 0) + 1] ? T.price.yardTier(S) : null, 'upgradeYards', undefined, () => S.yards < 1 ? 'Open a yard' : '')}</div></div>`;
   },
@@ -1167,6 +1373,7 @@ const VIEWS = {
       <h2>Settings</h2><div class="card"><div class="split"><span>Company name</span><button class="btn ghost" data-a="rename">Rename</button></div>
         <div class="split"><span>Theme</span><span class="seg">${['auto', 'light', 'dark'].map(t => `<button data-a="theme" data-x="${t}" ${B(() => ({ press: (S.theme || 'auto') === t }))}>${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</span></div>
         <div class="split"><span>Save code (move to another phone)</span><span><button class="btn ghost" data-a="exportSave">Copy</button> <button class="btn ghost" data-a="importSave">Load</button></span></div>
+        ${window.Reminder && Reminder.native ? `<div class="split"><span>Remind me when routes stop</span><button class="switch" data-a="reminder" ${B(() => ({ press: Reminder.on, t: Reminder.on ? 'On' : 'Off' }))}></button></div>` : ''}
         <div class="split"><span>Away time</span><b ${B(() => 'up to ' + T.mults(S).awayH + ' hours')}></b></div>
         <div class="split"><span>Start over completely</span><button class="btn ghost" data-a="wipeAsk">Erase</button></div>
         <div class="split"><span>Privacy</span><button class="btn ghost" data-a="privacy">Read</button></div>
@@ -1224,6 +1431,10 @@ const special = {
   roundsman() { M.openRoundsman(); return ''; },
   adPrivacy() { M.privacyOptions().catch(() => {}); return ''; },
   rename() { askName(); },
+  buyMode(b) { buyMode = b.dataset.x; try { localStorage.setItem(KEY + '-buy', buyMode); } catch (e) { /* private mode */ } },
+  bulkTruck(b) { return T.act.buyTrucks(S, b.dataset.x + '|' + bulkN('truck')); },
+  bulkDriver() { return T.act.hireDrivers(S, bulkN('driver')); },
+  reminder() { if (Reminder.on) { Reminder.disable(); return ''; } Reminder.enable().then(err => { if (err) note(err); else note('We\'ll let you know when your routes stop.'); refresh(); }); return ''; },
   theme(b) { S.theme = b.dataset.x; setTheme(S.theme); persist(); },
   exportSave() { const c = T.exportCode(S); modal(`<h2>Save code</h2><p class="small muted">Copy this and load it on another phone.</p><textarea readonly>${esc(c)}</textarea><div class="btns"><button class="btn" data-m="copy">Copy</button><button class="btn ghost" data-m="ok">Close</button></div>`, (k, m) => { if (k === 'copy') { const ta = m.querySelector('textarea'); ta.select(); try { navigator.clipboard.writeText(c); } catch (e) { document.execCommand('copy'); } note('Copied.'); } }); },
   importSave() { modal(`<h2>Load a save code</h2><p class="small muted">This replaces the game on this phone.</p><textarea></textarea><div class="btns"><button class="btn ghost" data-m="no">Cancel</button><button class="btn" data-m="load">Load</button></div>`, (k, m) => { if (k !== 'load') return; try { S = T.importCode(m.querySelector('textarea').value); setTheme(S.theme || 'auto'); persist(); show('route'); note('Save loaded.'); } catch (e) { note('That code did not work.'); return false; } }); },
@@ -1283,7 +1494,7 @@ function frame() {
   }
   const got = T.checkAch(S); got.forEach(toast); newTrophies += got.length;
   const dot = $('#dot-trophies'); if (dot) dot.classList.toggle('on', newTrophies > 0 && tab !== 'trophies');
-  const fd = $('#dot-route'); if (fd) fd.classList.toggle('on', tab !== 'route' && (!!S.offer || S.down.length > 0));
+  const fd = $('#dot-route'); if (fd) fd.classList.toggle('on', tab !== 'route' && (!!S.offer || !!S.event || S.down.length > 0 || T.daily(S, dayKey()).goals.some(g => !g.claimed && T.dailyProgress(S, g) >= g.goal)));
   refresh();
 }
 
@@ -1298,11 +1509,38 @@ function start() {
   document.addEventListener('pointerdown', onPress, { passive: false });
   M.onChange(refresh);
   setInterval(frame, 250); setInterval(persist, 5000);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { persist(); if (window.Reminder) Reminder.schedule(Date.now() + T.mults(S).awayH * 3600e3, T.mults(S).awayH); }
+    else if (window.Reminder) Reminder.cancel();
+  });
   window.addEventListener('pagehide', persist);
   if (!S.name) askName(); else welcome(r);
 }
 window.addEventListener('DOMContentLoaded', start);
+
+/* ---------- the phone's back button (Nov 29) ----------
+   The app has no back handling of its own, so Android's back button walks the page's history. One history entry is
+   kept: back closes an open window first, then goes to the Route tab; on the Route tab the first back says so and the
+   second one leaves (the game is saved when it is put away). The same in a web browser. */
+function backGuard() {
+  if (!window.history || !history.pushState) return;
+  let armed = false, leaving = false;
+  const arm = () => { if (armed) return; try { history.pushState({ idleBack: 1 }, ''); armed = true; } catch (e) { /* not allowed */ } };
+  window.addEventListener('popstate', () => {
+    if (!armed) return;
+    armed = false;
+    const m = Array.from(document.querySelectorAll('.modal')).pop();
+    if (m) { m.remove(); leaving = false; arm(); return; }
+    if (tab !== 'route') { show('route'); leaving = false; arm(); return; }
+    if (!leaving) { leaving = true; note('Press back again to leave. Your company is saved.'); arm(); setTimeout(() => { leaving = false; }, 2500); return; }
+    try { persist(); } catch (e) { /* saved on pagehide too */ }
+    const App = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (App && App.minimizeApp) { App.minimizeApp(); arm(); leaving = false; return; }   /* in the app: put it away, like the home button */
+    history.back();   /* in a browser: the page before the game */
+  });
+  arm();
+}
+window.addEventListener('DOMContentLoaded', backGuard);
 })();
 
 </script>
