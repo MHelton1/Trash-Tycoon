@@ -29,7 +29,9 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - name: Game tests
         run: node ../../test/engine.test.js
-      - run: npm ci
+      # Nov 29: npm install (not ci) so @capacitor/app, added for the back button, is fetched; the lock file catches up
+      # the next time it is updated where the package registry can be reached
+      - run: npm install --no-audit --no-fund
       - run: node scripts/prepare.js web
       - run: npx cap sync android
       - name: Unpack the upload key

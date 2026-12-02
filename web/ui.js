@@ -422,4 +422,28 @@ function start() {
   if (!S.name) askName(); else welcome(r);
 }
 window.addEventListener('DOMContentLoaded', start);
+
+/* ---------- the phone's back button (Nov 29) ----------
+   The app has no back handling of its own, so Android's back button walks the page's history. One history entry is
+   kept: back closes an open window first, then goes to the Route tab; on the Route tab the first back says so and the
+   second one leaves (the game is saved when it is put away). The same in a web browser. */
+function backGuard() {
+  if (!window.history || !history.pushState) return;
+  let armed = false, leaving = false;
+  const arm = () => { if (armed) return; try { history.pushState({ idleBack: 1 }, ''); armed = true; } catch (e) { /* not allowed */ } };
+  window.addEventListener('popstate', () => {
+    if (!armed) return;
+    armed = false;
+    const m = Array.from(document.querySelectorAll('.modal')).pop();
+    if (m) { m.remove(); leaving = false; arm(); return; }
+    if (tab !== 'route') { show('route'); leaving = false; arm(); return; }
+    if (!leaving) { leaving = true; note('Press back again to leave. Your company is saved.'); arm(); setTimeout(() => { leaving = false; }, 2500); return; }
+    try { persist(); } catch (e) { /* saved on pagehide too */ }
+    const App = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (App && App.minimizeApp) { App.minimizeApp(); arm(); leaving = false; return; }   /* in the app: put it away, like the home button */
+    history.back();   /* in a browser: the page before the game */
+  });
+  arm();
+}
+window.addEventListener('DOMContentLoaded', backGuard);
 })();

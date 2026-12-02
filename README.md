@@ -71,3 +71,7 @@ Routes keep running while you are away (4 hours to start, more with upgrades). T
 - `test/engine.test.js`: `node test/engine.test.js`.
 - `tools/sim.js`: a bot that plays greedily and prints when it hits each milestone (`node tools/sim.js 6`), for checking pacing after changing numbers.
 - `tools/bundle.js`: rebuilds `dist/idle-roundsman.html`. `tools/icons.js` redraws every icon and the wordmark banners from `store/logo.svg`.
+
+## The phone's back button (Nov 29)
+
+Back closes an open window first, then goes to the Route tab; on the Route tab the first back says "Press back again to leave" and the second puts the app away (in a browser, it leaves the page). The game is saved either way. It works through the page's history (`backGuard()` in `web/ui.js`); in the Android app that needs Capacitor's App plugin (`@capacitor/app`), without which Android's back button closes the app outright. The build uses `npm install` until the lock file includes it.
