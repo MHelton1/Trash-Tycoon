@@ -47,6 +47,7 @@ for (let t = 0; t < hours * 3600; t++) { t0 = t;
   if (t < 600 && t % 2 === 0) TT.act.flyer(s);
   TT.tick(s, 1);
   for (let k = 0; k < 4 && think(); k++);
+  if (process.env.MOVE && t % 60 === 0) Object.keys(s.regions || {}).forEach(i => { if (s.regions[i].cash > s.cash * 3 + 1e6) TT.act.transfer(s, i); });
   if (process.env.MOVE) { const r = (s.region || 0) + 1; if (TT.REGIONS[r] && s.earned >= TT.REGIONS[r].need && !TT.act.move(s, r)) console.log(clock(t).padStart(8), 'moved to', TT.REGIONS[r].name, 'with', TT.fmtMoney(s.cash)); }
   TT.checkAch(s).forEach(a => mark(t, '★ ' + a.name + ' — ' + a.desc));
   Object.keys(s.unlocks).forEach(k => mark(t, 'unlock ' + k));

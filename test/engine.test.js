@@ -225,4 +225,13 @@ t('branches saved before the automated front loader keep real money', () => {
   assert(isFinite(n.regions[0].cash) && n.regions[0].cash > 1e6, 'the branch kept earning');
   TT.act.move(n, 0); for (let i = 0; i < 30; i++) TT.tick(n, 1); assert(isFinite(n.cash), 'and is fine on screen');
 });
+t('money moves between branches with a cut', () => {
+  const s = TT.fresh(); s.earned = 1e12; s.cash = 1e6; TT.act.move(s, 1); s.regions[0].cash = 1e6; const c0 = s.cash, e0 = s.earned;
+  assert.equal(TT.act.transfer(s, 0), ''); assert.equal(s.regions[0].cash, 1e5); assert.equal(s.cash - c0, 675000); assert.equal(s.earned, e0, 'not counted as earned');
+  assert.match(TT.act.transfer(s, 4), /No branch/);
+});
+t('the next town says what it will take to serve', () => {
+  const s = TT.fresh(); s.towns = 3; s.cust.res = 6900; const nd = TT.townNeed(s); assert(nd.trucks > 10 && nd.cost > 0);
+  const p = TT.sellPreview(Object.assign(TT.fresh(), { earned: 32e6 })); assert.equal(p.stars, 4); assert(Math.abs(p.faster - 1.4) < 1e-9); assert(TT.starsFor({ earned: p.nextAt }) === 5);
+});
 console.log(n + ' checks passed');
