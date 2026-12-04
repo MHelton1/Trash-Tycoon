@@ -613,6 +613,17 @@ const isDefaultName = n => !n || n === 'Curbside Hauling';
 const awaySpeed = snap => Math.min(1, MANAGER.base + MANAGER.step * (snap.manager || 0));
 const lockLeft = (s, id) => s.locks && s.locks[id] ? Math.max(0, s.locks[id] - s.t) : 0;
 const copy = o => JSON.parse(JSON.stringify(o));
+/* a branch saved by an older version can be missing newer fields (a truck type, mechanic grades); fill them in,
+   or the missing numbers turn that branch's money into NaN (shown as an infinity sign) */
+function fixRegion(o) {
+  const n = fresh();
+  REGION_KEYS.forEach(k => { if (o[k] === undefined) o[k] = copy(n[k]); });
+  ['cust', 'trucks', 'paused'].forEach(k => { o[k] = Object.assign({}, n[k], o[k] || {}); });
+  Object.keys(o.trucks).forEach(k => { if (!isFinite(o.trucks[k])) o.trucks[k] = 0; });
+  Object.keys(o.cust).forEach(k => { if (!isFinite(o.cust[k])) o.cust[k] = 0; });
+  if (!isFinite(o.cash)) o.cash = 0;
+  return o;
+}
 function snapshot(s) { const o = {}; REGION_KEYS.forEach(k => { o[k] = copy(s[k] === undefined ? null : s[k]); }); return o; }
 function startRegion(s, r) {
   const L = s.legacy, R = REGIONS[r], n = fresh(L), o = {};
@@ -625,7 +636,7 @@ function startRegion(s, r) {
 function switchTo(s, r, keep) {
   s.regions = s.regions || {};
   if (keep) s.regions[s.region || 0] = snapshot(s);
-  const o = s.regions[r] || startRegion(s, r); delete s.regions[r];
+  const o = s.regions[r] ? fixRegion(s.regions[r]) : startRegion(s, r); delete s.regions[r];
   REGION_KEYS.forEach(k => { s[k] = o[k]; }); s.region = r; s.banClock = 0;
   s.stats.moves = (s.stats.moves || 0) + 1;
   s.legacy.regions = s.legacy.regions || {}; s.legacy.regions[REGIONS[r].id] = 1;
@@ -650,7 +661,7 @@ function runOut(s) {
 function tickAway(s, dt) {
   Object.keys(s.locks || {}).forEach(id => { if (s.locks[id] <= s.t) delete s.locks[id]; });
   Object.keys(s.regions || {}).forEach(i => {
-    const o = s.regions[i], R = REGIONS[+i]; if (!R || lockLeft(s, R.id) > 0) return;
+    const o = fixRegion(s.regions[i]), R = REGIONS[+i]; if (!R || lockLeft(s, R.id) > 0) return;
     const tmp = Object.assign({}, s, o, { region: +i, regions: {}, stats: Object.assign({}, s.stats), log: [] }), e0 = s.earned;
     tick(tmp, dt * awaySpeed(o), true);
     REGION_KEYS.forEach(k => { o[k] = tmp[k]; });
@@ -747,13 +758,15 @@ function load(str) {
   Object.keys(SOFTWARE).forEach(k => { if (lvl(s.software, k) > SOFTWARE[k].max) s.software[k] = SOFTWARE[k].max; }); // older saves had other caps
   /* before Nov 11 a run-out lasted until the company was sold; now only Capital Metro keeps you out */
   s.regions = s.regions || {}; s.locks = s.locks || {}; s.banned = s.banned || {};
+  Object.keys(s.regions).forEach(i => fixRegion(s.regions[i]));
+  if (!isFinite(s.cash)) s.cash = 0;
   Object.keys(s.banned).forEach(id => { if (id !== REGIONS[lastRegion()].id) delete s.banned[id]; });
   return s;
 }
 const exportCode = s => (typeof btoa === 'function' ? btoa(unescape(encodeURIComponent(save(s)))) : Buffer.from(save(s)).toString('base64'));
 const importCode = c => load(typeof atob === 'function' ? decodeURIComponent(escape(atob(c.trim()))) : Buffer.from(c.trim(), 'base64').toString());
 
-const VERSION = '1.2.0', PRIVACY_URL = 'https://mhelton1.github.io/Trash-Tycoon/privacy-policy.html';
+const VERSION = '1.2.1', PRIVACY_URL = 'https://mhelton1.github.io/Trash-Tycoon/privacy-policy.html';
 const api = { VERSION, PRIVACY_URL, SERVICES, TRUCKS, TRUCK_ORDER, TOWNS, townDef, town, REGIONS, BAN, region, MANAGER, SUPER, MGRADES, EVENTS, DAILIES, DAILY_REWARD, daily, dailyProgress, autoBuy, fx, mechCount, mechPower, bulkPrice, YARD_TIERS, yardTier, superCover, awaySpeed, lockLeft, isDefaultName, REGION_KEYS, SOFTWARE, UNLOCKS, LEGACY, BASE, GRADES, TAU, ACH, STREETS, crew, gradeCount, wagesPerSec,
   fresh, tick, catchUp, economy, working, capacity, market, slots, truckCount, needDrivers, mults, tapValue, price, act, starsFor,
   checkAch, nextGoals, makeOffer, fmt, fmtMoney, save, load, exportCode, importCode, lvl };

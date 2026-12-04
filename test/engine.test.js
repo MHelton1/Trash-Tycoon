@@ -215,4 +215,14 @@ t('automated front loaders need the forks', () => {
   assert(TT.capacity(s).com > 200, 'you drive the biggest truck yourself');
   const old = TT.load(JSON.stringify(Object.assign(TT.fresh(), { trucks: { pickup: 1, rear: 2, side: 0, front: 0, roll: 0 } }))); assert.equal(old.trucks.afront, 0);
 });
+t('branches saved before the automated front loader keep real money', () => {
+  const s = TT.fresh(); s.cash = 1e6; s.towns = 3; s.trucks.rear = 5; s.drivers = 5; s.cust.res = 500;
+  const old = JSON.parse(TT.save(s)); old.regions = { 0: {} };
+  TT.REGION_KEYS.forEach(k => { if (!['mjour', 'mmaster', 'auto', 'event', 'nextEvent', 'fx'].includes(k)) old.regions[0][k] = JSON.parse(JSON.stringify(s[k])); });
+  delete old.regions[0].trucks.afront; old.region = 1;
+  const n = TT.load(JSON.stringify(old));
+  for (let i = 0; i < 30; i++) TT.tick(n, 1);
+  assert(isFinite(n.regions[0].cash) && n.regions[0].cash > 1e6, 'the branch kept earning');
+  TT.act.move(n, 0); for (let i = 0; i < 30; i++) TT.tick(n, 1); assert(isFinite(n.cash), 'and is fine on screen');
+});
 console.log(n + ' checks passed');
