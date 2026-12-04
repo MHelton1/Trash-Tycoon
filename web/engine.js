@@ -25,7 +25,7 @@ const TOWNS = [
   { id: 'river', name: 'Riverton', homes: 5000, biz: 300, sites: 30, cost: 150000 },
   { id: 'granite', name: 'Granite City', homes: 18000, biz: 1100, sites: 110, cost: 2.2e6 },
   { id: 'ashby', name: 'Port Ashby', homes: 60000, biz: 3800, sites: 380, cost: 3.5e7 },
-  { id: 'metro', name: 'Metro Bay', homes: 220000, biz: 14000, sites: 1400, cost: 6e8 }
+  { id: 'metro', name: 'Metro Bay', homes: 220000, biz: 14000, sites: 1400, cost: 4e8 }
 ];
 const COUNTY_NAMES = ['Three Forks', 'Iron Range', 'Northwoods', 'Twin Rivers', 'Bluegrass', 'Red Rock', 'Pine Barrens', 'Silver Coast', 'Stone Ridge', 'Fox Hollow', 'Elk Run', 'Copper Hills'];
 
@@ -47,6 +47,7 @@ const REGIONS = [
 ];
 const BAN = { rep: 15, secs: 120, lockSecs: 1800, lose: 0.5, rebrandRep: 10 }; // below 15 reputation for 2 minutes of play gets you run out
 /* the regions you are not looking at: 15% speed, +17% per regional manager level (full speed at level 5) */
+const TRANSFER = { keep: 0.1, cut: 0.25 };   // moving money between branches: leave 10% behind, lose 25% of what moves
 const MANAGER = { base: 0.15, step: 0.17, max: 5, cost: 50000, share: 0.05, mult: 5 };   // first level: 5% of what the region needs to open (at least $50K), then 5x a level; 15% speed up to 100% at level 5
 /* what each region keeps for itself; everything else (name, software, trophies, Legacy, this run's earnings) is shared */
 const REGION_KEYS = ['cash', 'towns', 'cust', 'paused', 'trucks', 'drivers', 'pros', 'vets', 'supers', 'mechanics', 'mjour', 'mmaster', 'yards', 'yardLvl', 'marketing', 'unlocks', 'down', 'price', 'priceDir', 'offer', 'nextOffer', 'rep', 'banClock', 'manager', 'auto', 'event', 'nextEvent', 'fx'];
@@ -59,7 +60,7 @@ function townDef(i, r) {
   if (i < TOWNS.length) { const t = TOWNS[i]; return { id: t.id, name: R.towns[i], homes: Math.round(t.homes * sc), biz: Math.round(t.biz * sc), sites: Math.round(t.sites * sc), cost: t.cost * sc }; }
   const k = i - TOWNS.length + 1, base = TOWNS[TOWNS.length - 1];
   const nm = COUNTY_NAMES[(k - 1) % COUNTY_NAMES.length] + (k > COUNTY_NAMES.length ? ' ' + (Math.floor((k - 1) / COUNTY_NAMES.length) + 1) : '');
-  return { id: 'r' + k, name: nm + ' County', homes: Math.round(base.homes * sc * Math.pow(3, k)), biz: Math.round(base.biz * sc * Math.pow(3, k)), sites: Math.round(base.sites * sc * Math.pow(3, k)), cost: base.cost * sc * Math.pow(14, k) };
+  return { id: 'r' + k, name: nm + ' County', homes: Math.round(base.homes * sc * Math.pow(3, k)), biz: Math.round(base.biz * sc * Math.pow(3, k)), sites: Math.round(base.sites * sc * Math.pow(3, k)), cost: base.cost * sc * Math.pow(9, k) };   // Dec 3: was 14x a county, which walled play for hours
 }
 const town = (s, i) => townDef(i, s.region || 0);
 
@@ -177,6 +178,22 @@ function market(s) {
   const m = { res: 0, com: 0, ro: 0 };
   for (let i = 0; i < s.towns; i++) { const t = town(s, i); m.res += t.homes; m.com += t.biz; m.ro += t.sites; }
   return m;
+}
+/* what the next town will take to serve: trucks beyond today's spare room, and roughly what they cost (Dec 3) */
+function townNeed(s) {
+  const now = market(s), cap = capacity(s), m = mults(s), nx = town(s, s.towns), add = { res: nx.homes, com: nx.biz, ro: nx.sites };
+  let trucks = 0, cost = 0;
+  Object.keys(SERVICES).forEach(k => {
+    if (SERVICES[k].unlock && !s.unlocks[SERVICES[k].unlock]) return;
+    let best = null;
+    TRUCK_ORDER.forEach(t => { const T = TRUCKS[t]; if (T.svc !== k || (T.unlock && !s.unlocks[T.unlock])) return; const v = T.cap / price.truck(s, t); if (!best || v > best.v) best = { t, v }; });
+    if (!best) return;
+    const n = Math.ceil(Math.max(0, now[k] + add[k] - cap[k]) / (TRUCKS[best.t].cap * m.cap));
+    const start = best.t === 'pickup' ? s.trucks.pickup - 1 : s.trucks[best.t];
+    for (let i = 0; i < n; i++) cost += Math.ceil(costAt(TRUCKS[best.t].cost, TRUCKS[best.t].mult, start + i)) + Math.ceil(costAt(BASE.driverCost, BASE.driverMult, s.drivers + trucks + i) * m.wage);
+    trucks += n;
+  });
+  return { trucks, cost };
 }
 function slots(s) { return BASE.drivewaySlots + s.yards * yardTier(s).slots; }
 function truckCount(s) { return TRUCK_ORDER.reduce((n, k) => n + s.trucks[k], 0); }
@@ -429,6 +446,15 @@ const act = {
     const e = spend(s, price.manager(s)); if (e) return e; s.manager = (s.manager || 0) + 1; note(s, region(s).name + ' manager: level ' + s.manager + '. It runs at ' + Math.round(100 * awaySpeed(s)) + '% while you are elsewhere.'); return '';
   },
   /* Sell the company: stars from what this run earned, then a fresh start with everything Legacy keeps. */
+  /* bring money home from another branch; the move costs a cut (Dec 3) */
+  transfer(s, i) {
+    const o = s.regions && s.regions[i], R = REGIONS[+i];
+    if (!o || !R) return 'No branch there.'; if (lockLeft(s, R.id) > 0) return R.name + ' is shut right now.';
+    const amt = Math.floor((o.cash || 0) * (1 - TRANSFER.keep)); if (amt < 1000) return 'Not enough money there to move.';
+    o.cash -= amt; const got = Math.floor(amt * (1 - TRANSFER.cut)); s.cash += got;
+    s.stats.transfers = (s.stats.transfers || 0) + 1;
+    note(s, 'Brought ' + fmtMoney(got) + ' over from ' + R.name + '.', 'good'); return '';
+  },
   sell(s) {
     const st = starsFor(s); if (st < 1) return 'Buyers want a company that has earned at least $1M.';
     const L = s.legacy; L.stars += st; L.earnedStars += st; L.sales++; L.best = Math.max(L.best || 0, s.earned);
@@ -443,6 +469,11 @@ const act = {
 };
 
 function gradeCount(s, g) { const p = s.pros || 0, v = s.vets || 0; return g === 'vet' ? v : g === 'pro' ? p : s.drivers - p - v; }
+/* what selling now is worth: stars, how much faster the next run earns, and where the next star is (Dec 3) */
+function sellPreview(s) {
+  const st = starsFor(s), have = s.legacy.stars, faster = (1 + 0.1 * (have + st)) / (1 + 0.1 * have);
+  return { stars: st, faster, nextAt: 1e6 * Math.pow(st + 1, 2.5) };
+}
 function starsFor(s) { return s.earned < 1e6 ? 0 : Math.floor(Math.pow(s.earned / 1e6, 0.4)); }
 
 /* ---------- contract offers ---------- */
@@ -595,7 +626,7 @@ function makeEvent(s) {
    missing pickups or nearly full, a yard when the yards are full. It only spends what is left above a reserve
    of a quarter of the cash, so it never empties the bank. */
 function autoBuy(s) {
-  const floor = s.cash * 0.25, ok = c => s.cash - c >= floor;
+  const behind = economy(s).totalMissed > 0, floor = s.cash * (behind ? 0.1 : 0.25), ok = c => s.cash - c >= floor;   // missing pickups: dig deeper and buy faster (Dec 3)
   for (let n = 0; n < 20 && needDrivers(s) > s.drivers && ok(price.driver(s)); n++) act.hireDriver(s);
   const e = economy(s), mk = market(s);
   ['res', 'com', 'ro'].forEach(k => {
@@ -604,7 +635,7 @@ function autoBuy(s) {
     if (truckCount(s) >= slots(s)) { if (ok(price.yard(s))) act.buyYard(s); return; }
     let best = null;
     TRUCK_ORDER.forEach(t => { const T = TRUCKS[t]; if (T.svc !== k || (T.unlock && !s.unlocks[T.unlock])) return; const v = T.cap / price.truck(s, t); if (!best || v > best.v) best = { t, v }; });
-    if (best && ok(price.truck(s, best.t) + price.driver(s))) { act.buyTruck(s, best.t); if (needDrivers(s) > s.drivers) act.hireDriver(s); s.stats.autoBuys = (s.stats.autoBuys || 0) + 1; }
+    for (let n = 0; n < (behind ? 10 : 1) && best && truckCount(s) < slots(s) && economy(s).cap[k] < Math.min(mk[k], s.cust[k] * 1.05 + 1) && ok(price.truck(s, best.t) + price.driver(s)); n++) { act.buyTruck(s, best.t); if (needDrivers(s) > s.drivers) act.hireDriver(s); s.stats.autoBuys = (s.stats.autoBuys || 0) + 1; }
   });
 }
 
@@ -766,8 +797,8 @@ function load(str) {
 const exportCode = s => (typeof btoa === 'function' ? btoa(unescape(encodeURIComponent(save(s)))) : Buffer.from(save(s)).toString('base64'));
 const importCode = c => load(typeof atob === 'function' ? decodeURIComponent(escape(atob(c.trim()))) : Buffer.from(c.trim(), 'base64').toString());
 
-const VERSION = '1.2.1', PRIVACY_URL = 'https://mhelton1.github.io/Trash-Tycoon/privacy-policy.html';
-const api = { VERSION, PRIVACY_URL, SERVICES, TRUCKS, TRUCK_ORDER, TOWNS, townDef, town, REGIONS, BAN, region, MANAGER, SUPER, MGRADES, EVENTS, DAILIES, DAILY_REWARD, daily, dailyProgress, autoBuy, fx, mechCount, mechPower, bulkPrice, YARD_TIERS, yardTier, superCover, awaySpeed, lockLeft, isDefaultName, REGION_KEYS, SOFTWARE, UNLOCKS, LEGACY, BASE, GRADES, TAU, ACH, STREETS, crew, gradeCount, wagesPerSec,
+const VERSION = '1.3.0', PRIVACY_URL = 'https://mhelton1.github.io/Trash-Tycoon/privacy-policy.html';
+const api = { VERSION, TRANSFER, townNeed, sellPreview, PRIVACY_URL, SERVICES, TRUCKS, TRUCK_ORDER, TOWNS, townDef, town, REGIONS, BAN, region, MANAGER, SUPER, MGRADES, EVENTS, DAILIES, DAILY_REWARD, daily, dailyProgress, autoBuy, fx, mechCount, mechPower, bulkPrice, YARD_TIERS, yardTier, superCover, awaySpeed, lockLeft, isDefaultName, REGION_KEYS, SOFTWARE, UNLOCKS, LEGACY, BASE, GRADES, TAU, ACH, STREETS, crew, gradeCount, wagesPerSec,
   fresh, tick, catchUp, economy, working, capacity, market, slots, truckCount, needDrivers, mults, tapValue, price, act, starsFor,
   checkAch, nextGoals, makeOffer, fmt, fmtMoney, save, load, exportCode, importCode, lvl };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TT = api;
