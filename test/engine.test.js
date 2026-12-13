@@ -17,7 +17,9 @@ t('a pickup serves 40 homes; more customers than that are missed and hurt reputa
 t('a second truck sits parked until a driver is hired', () => {
   const s = TT.fresh(); s.cash = 1e5; assert.equal(TT.act.buyTruck(s, 'rear'), '');
   assert.equal(TT.working(s).rear + TT.working(s).pickup, 1);
-  TT.act.hireDriver(s); assert.equal(TT.working(s).rear, 1); assert.equal(TT.working(s).pickup, 1);
+  TT.act.hireDriver(s); assert.equal(TT.working(s).rear, 1); assert.equal(TT.working(s).pickup, 1, 'you take the rear loader, the new driver the pickup');
+  TT.act.buyTruck(s, 'rear'); TT.act.hireDriver(s); assert.equal(TT.working(s).rear, 1, 'a driver without a CDL cannot take a rear loader');
+  TT.act.hireCdl(s); assert.equal(TT.working(s).rear, 2);
 });
 t('locked trucks and a full yard refuse to sell', () => {
   const s = TT.fresh(); s.cash = 1e9; assert.match(TT.act.buyTruck(s, 'front'), /Commercial/);
@@ -36,7 +38,7 @@ t('paused sign-ups stop growth', () => {
 });
 t('contracts need room on the trucks', () => {
   const s = TT.fresh(); s.offer = { svc: 'res', title: 'x', qty: 100, bonus: 500, left: 90 };
-  assert.match(TT.act.acceptOffer(s), /room/); s.trucks.rear = 1; s.drivers = 1;
+  assert.match(TT.act.acceptOffer(s), /room/); s.trucks.rear = 1; s.drivers = 1; s.cdl = 1;
   assert.equal(TT.act.acceptOffer(s), ''); assert.equal(s.cust.res, 100); assert.equal(s.cash, 500);
 });
 t('achievements are found and kept after selling', () => {
@@ -60,7 +62,7 @@ t('numbers read well', () => {
 t('a long greedy game runs without NaN', () => {
   const s = TT.fresh(); s.seed = 7; s.cash = 1e25;
   Object.keys(TT.UNLOCKS).forEach(k => TT.act.unlock(s, k)); for (let i = 0; i < 12; i++) TT.act.expand(s);
-  for (let i = 0; i < 20; i++) TT.act.buyYard(s); for (let i = 0; i < 150; i++) { TT.act.buyTruck(s, 'side'); TT.act.hireDriver(s); }
+  for (let i = 0; i < 20; i++) TT.act.buyYard(s); for (let i = 0; i < 150; i++) { TT.act.buyTruck(s, 'side'); TT.act.hireCdl(s); }
   for (let i = 0; i < 3600; i++) TT.tick(s, 1); const e = TT.economy(s);
   assert(isFinite(s.cash) && isFinite(e.net) && isFinite(s.rep)); assert(s.towns === 13);
 });
@@ -95,7 +97,7 @@ t('regions you are not in keep running at a quarter speed; a manager speeds them
   assert(Math.abs(TT.awaySpeed({ manager: 2 }) - 0.49) < 1e-9);
 });
 t('run out of a hard region: shut for 30 minutes, half the customers lost, trucks kept', () => {
-  const s = TT.fresh(); s.earned = 6e8; TT.act.move(s, 2); s.trucks.rear = 4; s.drivers = 4; s.cust.res = 1000; s.rep = 5;
+  const s = TT.fresh(); s.earned = 6e8; TT.act.move(s, 2); s.trucks.rear = 4; s.drivers = 4; s.cdl = 4; s.cust.res = 1000; s.rep = 5;
   for (let i = 0; i < 130 && s.region === 2; i++) { s.rep = 5; TT.tick(s, 1); }
   assert.equal(s.region, 0, 'back to the branch you have'); assert(!s.banned.plains); assert.match(TT.act.move(s, 2), /shut to you for 30 more minutes/);
   const p = s.regions[2]; assert.equal(p.trucks.rear, 4); assert(p.cust.res <= 500); assert.equal(p.rep, TT.REGIONS[2].startRep);
@@ -120,7 +122,7 @@ t('selling the company clears every region and ban', () => {
 });
 t('route supervisors: open at 15 drivers, more stops and fewer breakdowns for the drivers they cover', () => {
   const s = TT.fresh(); s.cash = 1e9; s.drivers = 10; assert.match(TT.act.hireSupervisor(s), /15 drivers/);
-  s.drivers = 30; s.trucks.rear = 30; s.yards = 3; const c0 = TT.capacity(s).res, b0 = TT.mults(s).brk;
+  s.drivers = 30; s.cdl = 30; s.trucks.rear = 30; s.yards = 3; const c0 = TT.capacity(s).res, b0 = TT.mults(s).brk;
   assert.equal(TT.act.hireSupervisor(s), ''); assert.equal(TT.superCover(s), 0.5);
   assert(Math.abs(TT.capacity(s).res / c0 - 1.05) < 1e-9); assert(TT.mults(s).brk < b0); assert(TT.wagesPerSec(s) > 0);
 });
@@ -145,13 +147,13 @@ t('drivers stay cheap next to the trucks they drive', () => {
 });
 t('training: pros and veterans add stops to the biggest trucks', () => {
   const s = TT.fresh(); s.cash = 1e12; s.unlocks.arms = true; s.yards = 2;
-  for (let i = 0; i < 12; i++) { TT.act.buyTruck(s, 'rear'); TT.act.hireDriver(s); }
-  TT.act.buyTruck(s, 'side'); TT.act.hireDriver(s);
+  for (let i = 0; i < 12; i++) { TT.act.buyTruck(s, 'rear'); TT.act.hireCdl(s); }
+  TT.act.buyTruck(s, 'side'); TT.act.hireCdl(s);
   const before = TT.capacity(s).res;
   assert.equal(TT.act.train(s, 'vet'), 'Needs 50 drivers on the payroll first.');
   assert.equal(TT.act.train(s, 'pro'), ''); assert.equal(s.pros, 1);
   assert(Math.abs(TT.capacity(s).res - before - 0.3 * 1100) < 1e-6, 'the pro should drive the side loader');
-  s.drivers = 60; assert.equal(TT.act.train(s, 'vet'), ''); assert.equal(s.pros, 0); assert.equal(s.vets, 1);
+  s.drivers = 60; s.cdl = 60; assert.equal(TT.act.train(s, 'vet'), ''); assert.equal(s.pros, 0); assert.equal(s.vets, 1);
   assert(TT.wagesPerSec(s) > 0);
 });
 t('old saves with higher software levels are capped', () => {
@@ -169,8 +171,8 @@ t('bulk buying stops at the yard and the cash', () => {
   const s = TT.fresh(); s.cash = 1e9; s.yards = 1;
   const b = TT.bulkPrice(s, 'truck:rear', 10); assert.equal(b.count, 10);
   assert.equal(TT.act.buyTrucks(s, 'rear|max'), ''); assert.equal(TT.truckCount(s), TT.slots(s));
-  assert.equal(TT.act.hireDrivers(s, 'need'), ''); assert.equal(s.drivers, TT.needDrivers(s));
-  assert.equal(TT.bulkPrice(s, 'driver', 'need').count, 0);
+  assert.equal(TT.act.hireMany(s, 'cdl|need'), ''); assert.equal(TT.act.hireMany(s, 'driver|need'), ''); assert.equal(s.drivers, TT.needDrivers(s)); assert.equal(s.cdl, s.drivers - 1, 'the pickup takes a driver without a CDL');
+  assert.equal(TT.bulkPrice(s, 'cdl', 'need').count, 0); assert.equal(TT.bulkPrice(s, 'driver', 'need').count, 0);
   const p = TT.fresh(); p.cash = 100; assert.equal(TT.act.buyTrucks(p, 'pickup|10'), ''); assert.equal(p.trucks.pickup, 2);
 });
 t('the front loader pays back about as fast as the other trucks late in a run', () => {
@@ -179,7 +181,7 @@ t('the front loader pays back about as fast as the other trucks late in a run', 
   assert(pay('front') < 3 * pay('side'));
 });
 t('daily goals: three a day, progress counts, a claim pays double income, streaks', () => {
-  const s = TT.fresh(); s.trucks.rear = 12; s.drivers = 12; s.mechanics = 4; s.cust.res = 3000;
+  const s = TT.fresh(); s.trucks.rear = 12; s.drivers = 12; s.cdl = 12; s.mechanics = 4; s.cust.res = 3000;
   const d = TT.daily(s, '2026-11-27'); assert.equal(d.goals.length, 3); assert.equal(TT.daily(s, '2026-11-27'), d);
   assert.equal(new Set(d.goals.map(g => g.id)).size, 3);
   const L = s.legacy; L.counts = L.counts || {}; d.goals.forEach(g => { L.counts[TT.DAILIES[g.id].k] = (L.counts[TT.DAILIES[g.id].k] || 0) + g.goal; });
@@ -195,7 +197,7 @@ t('daily progress survives selling the company', () => {
   const n2 = TT.act.sell(s); assert.equal(n2.legacy.daily.key, '2026-11-27'); assert(n2.legacy.counts.taps >= 1);
 });
 t('random events come in, a yes applies its effect, a pass on diesel triples fuel', () => {
-  const s = TT.fresh(); s.seed = 3; s.trucks.rear = 5; s.drivers = 5; s.cust.res = 2000; s.cash = 1e6;
+  const s = TT.fresh(); s.seed = 3; s.trucks.rear = 5; s.drivers = 5; s.cdl = 5; s.cust.res = 2000; s.cash = 1e6;
   for (let i = 0; i < 800 && !s.event; i++) TT.tick(s, 1); assert(s.event, 'an event should arrive within ~13 minutes');
   s.event = { id: 'storm', town: 'X', left: 60, cost: 0 }; const r0 = TT.economy(s).income;
   assert.equal(TT.act.eventYes(s), ''); assert(Math.abs(TT.economy(s).income - 1.6 * r0) < 1e-6); TT.tick(s, 181); assert.equal(s.fx, null);
@@ -216,7 +218,7 @@ t('automated front loaders need the forks', () => {
   const old = TT.load(JSON.stringify(Object.assign(TT.fresh(), { trucks: { pickup: 1, rear: 2, side: 0, front: 0, roll: 0 } }))); assert.equal(old.trucks.afront, 0);
 });
 t('branches saved before the automated front loader keep real money', () => {
-  const s = TT.fresh(); s.cash = 1e6; s.towns = 3; s.trucks.rear = 5; s.drivers = 5; s.cust.res = 500;
+  const s = TT.fresh(); s.cash = 1e6; s.towns = 3; s.trucks.rear = 5; s.drivers = 5; s.cdl = 5; s.cust.res = 500;
   const old = JSON.parse(TT.save(s)); old.regions = { 0: {} };
   TT.REGION_KEYS.forEach(k => { if (!['mjour', 'mmaster', 'auto', 'event', 'nextEvent', 'fx'].includes(k)) old.regions[0][k] = JSON.parse(JSON.stringify(s[k])); });
   delete old.regions[0].trucks.afront; old.region = 1;
@@ -233,5 +235,38 @@ t('money moves between branches with a cut', () => {
 t('the next town says what it will take to serve', () => {
   const s = TT.fresh(); s.towns = 3; s.cust.res = 6900; const nd = TT.townNeed(s); assert(nd.trucks > 10 && nd.cost > 0);
   const p = TT.sellPreview(Object.assign(TT.fresh(), { earned: 32e6 })); assert.equal(p.stars, 4); assert(Math.abs(p.faster - 1.4) < 1e-9); assert(TT.starsFor({ earned: p.nextAt }) === 5);
+});
+t('CDL: pickups take anyone, bigger trucks need a CDL, CDL drivers cost more, pros come from CDL drivers', () => {
+  const s = TT.fresh(); s.cash = 1e9; s.yards = 2;
+  for (let i = 0; i < 3; i++) TT.act.buyTruck(s, 'pickup'); TT.act.buyTruck(s, 'rear'); TT.act.buyTruck(s, 'rear');
+  assert.deepEqual(TT.shortDrivers(s), { cdl: 1, plain: 4 }, 'you drive one rear loader');
+  assert.equal(TT.act.hireMany(s, 'driver|need'), ''); assert.equal(TT.working(s).rear, 1); assert.equal(TT.working(s).pickup, 4);
+  assert.equal(TT.act.hireMany(s, 'cdl|need'), ''); assert.equal(TT.working(s).rear, 2); assert.deepEqual(TT.shortDrivers(s), { cdl: 0, plain: 0 });
+  assert(TT.price.cdl(s) > 5 * TT.price.driver(s)); assert(TT.CDL.wage > TT.GRADES.rookie.wage);
+  const p = TT.fresh(); p.cash = 1e9; p.drivers = 12; assert.match(TT.act.train(p, 'pro'), /CDL/); p.cdl = 1; assert.equal(TT.act.train(p, 'pro'), ''); assert.match(TT.act.train(p, 'pro'), /CDL/);
+});
+t('cart delivery: new sign-ups wait for a cart drop, crews speed it up, roll-off needs none', () => {
+  const run = crews => { const s = TT.fresh(); s.seed = 1; s.towns = 3; s.trucks.side = 30; s.unlocks.arms = true; s.yards = 3; s.drivers = s.cdl = 29; s.cartTrucks = s.cartDrivers = crews;
+    for (let i = 0; i < 60; i++) TT.tick(s, 1, true); return s; };
+  const a = run(0), b = run(8);
+  assert(a.wait.res > 100, 'customers wait for carts'); assert(b.cust.res > a.cust.res * 1.5, 'crews start service faster');
+  assert(TT.economy(b).deliver > TT.economy(a).deliver);
+  assert(TT.economy(b).wages > TT.economy(a).wages && TT.economy(b).fuel > TT.economy(a).fuel, 'crews cost wages and fuel');
+  const r = TT.fresh(); r.unlocks.commercial = r.unlocks.rolloff = true; for (let i = 0; i < 30; i++) TT.tick(r, 1, true);
+  assert(r.cust.ro > 0 && r.wait.ro === undefined);
+  const c = TT.fresh(); c.cash = 1e6; assert.equal(TT.act.buyCartTruck(c), ''); assert.equal(TT.cartCrews(c), 0); TT.act.hireCartDriver(c); assert.equal(TT.cartCrews(c), 1);
+  assert.equal(TT.truckCount(c), 1, 'cart trucks do not take a route truck spot');
+  const p = TT.fresh(); p.wait.res = 300; TT.act.pause(p, 'res'); TT.tick(p, 10, true); assert.equal(p.cust.res, 0, 'paused sign-ups hold the drops');
+});
+t('saves from before CDL and cart delivery: every driver keeps a CDL, and the company gets starter cart crews', () => {
+  const s = TT.fresh(); s.trucks.rear = 20; s.trucks.pickup = 5; s.drivers = 24; s.pros = 3; s.cash = 1e6; s.towns = 2; s.yards = 3;
+  const old = JSON.parse(TT.save(s)); ['cdl', 'cartTrucks', 'cartDrivers', 'wait'].forEach(k => delete old[k]);
+  old.regions = { 1: JSON.parse(JSON.stringify(old)) }; delete old.regions[1].regions; delete old.regions[1].legacy;
+  const n = TT.load(JSON.stringify(old));
+  assert.equal(n.cdl, 24); assert.equal(n.cartTrucks, 3); assert.equal(n.cartDrivers, 3); assert.deepEqual(n.wait, { res: 0, com: 0 });
+  assert.equal(TT.working(n).rear, 20); const e = TT.economy(n); assert(isFinite(e.net));
+  for (let i = 0; i < 30; i++) TT.tick(n, 1); assert.equal(n.regions[1].cdl, 24); assert(n.regions[1].cartTrucks >= 1);
+  assert(isFinite(n.cash) && isFinite(n.regions[1].cash));
+  const again = TT.load(TT.save(n)); assert.equal(again.cdl, 24, 'a migrated save stays migrated');
 });
 console.log(n + ' checks passed');

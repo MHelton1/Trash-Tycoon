@@ -50,7 +50,7 @@ const BAN = { rep: 15, secs: 120, lockSecs: 1800, lose: 0.5, rebrandRep: 10 }; /
 const TRANSFER = { keep: 0.1, cut: 0.25 };   // moving money between branches: leave 10% behind, lose 25% of what moves
 const MANAGER = { base: 0.15, step: 0.17, max: 5, cost: 50000, share: 0.05, mult: 5 };   // first level: 5% of what the region needs to open (at least $50K), then 5x a level; 15% speed up to 100% at level 5
 /* what each region keeps for itself; everything else (name, software, trophies, Legacy, this run's earnings) is shared */
-const REGION_KEYS = ['cash', 'towns', 'cust', 'paused', 'trucks', 'drivers', 'pros', 'vets', 'supers', 'mechanics', 'mjour', 'mmaster', 'yards', 'yardLvl', 'marketing', 'unlocks', 'down', 'price', 'priceDir', 'offer', 'nextOffer', 'rep', 'banClock', 'manager', 'auto', 'event', 'nextEvent', 'fx'];
+const REGION_KEYS = ['cash', 'towns', 'cust', 'paused', 'trucks', 'drivers', 'cdl', 'pros', 'vets', 'cartTrucks', 'cartDrivers', 'wait', 'supers', 'mechanics', 'mjour', 'mmaster', 'yards', 'yardLvl', 'marketing', 'unlocks', 'down', 'price', 'priceDir', 'offer', 'nextOffer', 'rep', 'banClock', 'manager', 'auto', 'event', 'nextEvent', 'fx'];
 const lastRegion = () => REGIONS.length - 1;
 const region = s => REGIONS[s.region || 0];
 
@@ -120,6 +120,16 @@ const GRADES = {
   pro:    { name: 'Pro', boost: 0.3, wage: 2, cost: 15000, mult: 1.06, from: 'rookie', needs: 10, about: '+30% stops on the truck they drive.' },
   vet:    { name: 'Veteran', boost: 0.7, wage: 6, cost: 1.5e6, mult: 1.06, from: 'pro', needs: 50, about: '+70% stops on the truck they drive, and half as many breakdowns.' }
 };
+/* CDL rules (Dec 13): a pickup with a trailer can be driven by anyone, but every bigger truck needs a driver with a
+   commercial license. CDL drivers are scarcer, so they cost more to hire and earn more. Pros and veterans are trained
+   from CDL drivers. You hold a CDL yourself and drive the biggest truck. */
+const CDL = { cost: 400, mult: 1.05, wage: 0.8 };
+/* Cart delivery (Dec 13): a new home or business that signs up waits until someone drops off its cart or dumpster.
+   Cart trucks are non-CDL box trucks and each needs a cart delivery driver (non-CDL, like the pickup drivers).
+   A crew drops `flat` carts a second plus a share of the waiting list (bigger lists get batched into tighter runs);
+   a dumpster takes as long as `dumpster` carts. Until you have a crew, you drop carts yourself between routes.
+   Roll-off customers need nothing dropped: the roll-off truck brings the box. */
+const CART = { cost: 800, mult: 1.15, driverCost: 60, driverMult: 1.1, wage: 0.5, fuel: 0.1, flat: 2, share: 0.006, self: 0.002, dumpster: 5, svcs: ['res', 'com'] };
 /* Route supervisors (Nov 11): open at 15 drivers. Each one looks after 15 drivers; the drivers they cover get 10% more
    stops out of their trucks and break down a quarter less. */
 /* Mechanic grades (Nov 20): like drivers, a mechanic is trained up one grade at a time.
@@ -149,7 +159,7 @@ function fresh(legacy) {
     v: 1, cash: 0, earned: 0, t: 0, day: 1, rep: 60,
     towns: 1, cust: { res: 0, com: 0, ro: 0 }, paused: { res: false, com: false, ro: false },
     trucks: { pickup: 1, rear: 0, side: 0, front: 0, afront: 0, roll: 0 },
-    drivers: 0, pros: 0, vets: 0, supers: 0, mechanics: 0, mjour: 0, mmaster: 0, yards: 0, yardLvl: 0, marketing: 0, manager: 0,
+    drivers: 0, cdl: 0, pros: 0, vets: 0, cartTrucks: 0, cartDrivers: 0, wait: { res: 0, com: 0 }, supers: 0, mechanics: 0, mjour: 0, mmaster: 0, yards: 0, yardLvl: 0, marketing: 0, manager: 0,
     software: {}, unlocks: {},
     down: [],                 // [{ type, left, total, where }]
     price: 1, priceDir: 0,    // recycling price index
@@ -198,6 +208,17 @@ function townNeed(s) {
 function slots(s) { return BASE.drivewaySlots + s.yards * yardTier(s).slots; }
 function truckCount(s) { return TRUCK_ORDER.reduce((n, k) => n + s.trucks[k], 0); }
 function needDrivers(s) { return Math.max(0, truckCount(s) - 1); } // you drive one truck yourself
+const cdlTrucks = s => truckCount(s) - s.trucks.pickup;
+/* how many more drivers the parked trucks need: CDL drivers for the big trucks, anyone for the pickups */
+function shortDrivers(s) {
+  const seats = (s.cdl || 0) + 1, big = cdlTrucks(s), spare = Math.max(0, seats - big);
+  return { cdl: Math.max(0, big - seats), plain: Math.max(0, s.trucks.pickup - (s.drivers - (s.cdl || 0)) - spare) };
+}
+/* cart delivery crews: a cart truck with a driver */
+const cartCrews = s => Math.min(s.cartTrucks || 0, s.cartDrivers || 0);
+const waitUnits = s => { const w = s.wait || {}; return (w.res || 0) + (w.com || 0) * CART.dumpster; };
+/* cart drops a second (a dumpster counts as several) */
+function deliveryRate(s) { const c = cartCrews(s); return CART.flat * (1 + c) * mults(s).cap + (CART.self + CART.share * c) * waitUnits(s); }
 const fx = (s, k) => (s.fx && s.fx.left > 0 && s.fx[k]) || 1;
 function achCount(s) { return Object.keys(s.legacy.achievements).length; }
 
@@ -222,11 +243,12 @@ function mults(s) {
    Bigger trucks get drivers and slots first. */
 function working(s) {
   const downBy = {}; s.down.forEach(d => { downBy[d.type] = (downBy[d.type] || 0) + 1; });
-  let seats = s.drivers + 1, room = slots(s);
+  let cdl = (s.cdl || 0) + 1, plain = Math.max(0, s.drivers - (s.cdl || 0)), room = slots(s);   // you drive one yourself, and you have a CDL
   const out = {}, order = ['side', 'afront', 'roll', 'front', 'rear', 'pickup'];
   order.forEach(k => {
     const avail = Math.max(0, s.trucks[k] - (downBy[k] || 0));
-    const n = Math.min(avail, seats, room); out[k] = n; seats -= n; room -= n;
+    if (k === 'pickup') { const n = Math.min(avail, plain + cdl, room); out[k] = n; room -= n; return; }
+    const n = Math.min(avail, cdl, room); out[k] = n; cdl -= n; room -= n;
   });
   return out;
 }
@@ -247,7 +269,8 @@ function capacity(s, w) {
 }
 function wagesPerSec(s) {
   const pros = s.pros || 0, vets = s.vets || 0;
-  return ((s.drivers - pros - vets) * GRADES.rookie.wage + pros * GRADES.pro.wage + vets * GRADES.vet.wage + (s.supers || 0) * SUPER.wage + mechCount(s, 'apprentice') * MGRADES.apprentice.wage + (s.mjour || 0) * MGRADES.jour.wage + (s.mmaster || 0) * MGRADES.master.wage) * mults(s).wage;
+  const cdl = Math.max(0, (s.cdl || 0) - pros - vets), plain = Math.max(0, s.drivers - Math.max(s.cdl || 0, pros + vets));
+  return (plain * GRADES.rookie.wage + cdl * CDL.wage + (s.cartDrivers || 0) * CART.wage + pros * GRADES.pro.wage + vets * GRADES.vet.wage + (s.supers || 0) * SUPER.wage + mechCount(s, 'apprentice') * MGRADES.apprentice.wage + (s.mjour || 0) * MGRADES.jour.wage + (s.mmaster || 0) * MGRADES.master.wage) * mults(s).wage;
 }
 
 /* Money per second, split into its parts, for the current state. */
@@ -265,11 +288,12 @@ function economy(s) {
   let tipping = 0;
   if (s.unlocks.landfill) tipping = (served.res * SERVICES.res.dump + served.com * SERVICES.com.dump + served.ro * SERVICES.ro.dump) * 1.5 + 40 * s.towns;
   dump *= m.dump;
-  const fuel = TRUCK_ORDER.reduce((n, k) => n + w[k] * TRUCKS[k].fuel, 0) * m.fuel;
+  const fuel = (TRUCK_ORDER.reduce((n, k) => n + w[k] * TRUCKS[k].fuel, 0) + cartCrews(s) * CART.fuel) * m.fuel;
   const wages = wagesPerSec(s);
   const income = gross + recycle + tipping, costs = dump + fuel + wages;
   const totalCust = s.cust.res + s.cust.com + s.cust.ro, totalMissed = missed.res + missed.com + missed.ro;
-  return { w, cap, served, missed, gross, recycle, tipping, dump, fuel, wages, income, costs, net: income - costs, totalCust, totalMissed };
+  const waiting = (s.wait && (s.wait.res + s.wait.com)) || 0;
+  return { w, cap, served, missed, waiting, deliver: deliveryRate(s), gross, recycle, tipping, dump, fuel, wages, income, costs, net: income - costs, totalCust, totalMissed };
 }
 
 function tapValue(s) {
@@ -280,7 +304,10 @@ function tapValue(s) {
 /* ---------- prices of things ---------- */
 const price = {
   truck: (s, k) => costAt(TRUCKS[k].cost, TRUCKS[k].mult, k === 'pickup' ? s.trucks.pickup - 1 : s.trucks[k]),
-  driver: s => Math.ceil(costAt(BASE.driverCost, BASE.driverMult, s.drivers) * mults(s).wage),
+  driver: s => Math.ceil(costAt(BASE.driverCost, BASE.driverMult, s.drivers - (s.cdl || 0)) * mults(s).wage),
+  cdl: s => Math.ceil(costAt(CDL.cost, CDL.mult, s.cdl || 0) * mults(s).wage),
+  cartTruck: s => costAt(CART.cost, CART.mult, s.cartTrucks || 0),
+  cartDriver: s => Math.ceil(costAt(CART.driverCost, CART.driverMult, s.cartDrivers || 0) * mults(s).wage),
   train: (s, g) => Math.ceil(costAt(GRADES[g].cost, GRADES[g].mult, g === 'pro' ? (s.pros || 0) + (s.vets || 0) : (s.vets || 0)) * mults(s).wage),
   mechanic: s => costAt(BASE.mechCost, BASE.mechMult, s.mechanics),
   trainMech: (s, g) => Math.ceil(costAt(MGRADES[g].cost, MGRADES[g].mult, g === 'jour' ? (s.mjour || 0) + (s.mmaster || 0) : (s.mmaster || 0)) * mults(s).wage),
@@ -298,12 +325,19 @@ const price = {
 };
 
 /* What buying n more costs, and how many of them would fit. kind is 'truck:<type>' or 'driver'; n is a count or 'max'. */
+/* kind is also 'cdl' (CDL drivers), 'cart' (cart trucks) or 'cartdriver'; n === 'need' means "one for every parked truck" */
+const HIRES = {
+  driver: { base: BASE.driverCost, mult: BASE.driverMult, have: s => s.drivers - (s.cdl || 0), need: s => shortDrivers(s).plain, act: 'hireDriver' },
+  cdl: { base: CDL.cost, mult: CDL.mult, have: s => s.cdl || 0, need: s => shortDrivers(s).cdl, act: 'hireCdl' },
+  cartdriver: { base: CART.driverCost, mult: CART.driverMult, have: s => s.cartDrivers || 0, need: s => Math.max(0, (s.cartTrucks || 0) - (s.cartDrivers || 0)), act: 'hireCartDriver' },
+  cart: { base: CART.cost, mult: CART.mult, have: s => s.cartTrucks || 0, truck: true, act: 'buyCartTruck' }
+};
 function bulkPrice(s, kind, n) {
-  const truck = kind.indexOf('truck:') === 0, k = kind.slice(6), T = TRUCKS[k];
+  const truck = kind.indexOf('truck:') === 0, k = kind.slice(6), T = TRUCKS[k], H = HIRES[kind];
   const room = truck ? Math.max(0, slots(s) - truckCount(s)) : 1e4;
-  const start = truck ? (k === 'pickup' ? s.trucks.pickup - 1 : s.trucks[k]) : s.drivers, wm = truck ? 1 : mults(s).wage;
-  const base = truck ? T.cost : BASE.driverCost, mult = truck ? T.mult : BASE.driverMult;
-  const want = n === 'max' ? room : n === 'need' ? Math.max(0, needDrivers(s) - s.drivers) : Math.min(+n || 1, room);
+  const start = truck ? (k === 'pickup' ? s.trucks.pickup - 1 : s.trucks[k]) : H.have(s), wm = truck || H.truck ? 1 : mults(s).wage;
+  const base = truck ? T.cost : H.base, mult = truck ? T.mult : H.mult;
+  const want = n === 'max' ? room : n === 'need' ? (H && H.need ? H.need(s) : 0) : Math.min(+n || 1, room);
   let count = 0, cost = 0;
   while (count < want) {
     const c = Math.ceil(costAt(base, mult, start + count) * wm);
@@ -331,9 +365,20 @@ const act = {
     s.trucks[k]++; count(s, 'bought'); note(s, 'Bought a ' + T.name.toLowerCase() + '.'); return '';
   },
   hireDriver(s) { const e = spend(s, price.driver(s)); if (e) return e; s.drivers++; count(s, 'hired'); return ''; },
+  hireCdl(s) { const e = spend(s, price.cdl(s)); if (e) return e; s.drivers++; s.cdl = (s.cdl || 0) + 1; count(s, 'hired'); return ''; },
+  hireCartDriver(s) { const e = spend(s, price.cartDriver(s)); if (e) return e; s.cartDrivers = (s.cartDrivers || 0) + 1; count(s, 'hired'); return ''; },
+  buyCartTruck(s) { const e = spend(s, price.cartTruck(s)); if (e) return e; s.cartTrucks = (s.cartTrucks || 0) + 1; count(s, 'bought'); if (s.cartTrucks === 1) note(s, 'Bought a cart truck. Hire a cart delivery driver for it.'); return ''; },
+  /* bulk hiring: x is 'kind|n' with kind from HIRES and n a count, 'max' or 'need' */
+  hireMany(s, x) {
+    const [k, n] = String(x).split('|'), H = HIRES[k]; if (!H) return 'No such hire.';
+    const want = n === 'max' ? 1e4 : n === 'need' ? (H.need ? H.need(s) : 0) : +n || 1; let got = 0, err = '';
+    while (got < want) { err = act[H.act](s); if (err) break; got++; }
+    return got || !want ? '' : err;
+  },
   train(s, g) {
     const G = GRADES[g]; if (!G || !G.from) return 'No such grade.';
     if (s.drivers < G.needs) return 'Needs ' + G.needs + ' drivers on the payroll first.';
+    if (g === 'pro' && gradeCount(s, 'cdl') < 1) return 'Pros are trained from CDL drivers. Hire a CDL driver first.';
     if (gradeCount(s, G.from) < 1) return 'Nobody to train: hire or train a ' + GRADES[G.from].name.toLowerCase() + ' first.';
     const e = spend(s, price.train(s, g)); if (e) return e;
     if (g === 'pro') s.pros = (s.pros || 0) + 1; else { s.pros--; s.vets = (s.vets || 0) + 1; } count(s, 'trained');
@@ -468,7 +513,8 @@ const act = {
   }
 };
 
-function gradeCount(s, g) { const p = s.pros || 0, v = s.vets || 0; return g === 'vet' ? v : g === 'pro' ? p : s.drivers - p - v; }
+/* 'cdl' counts the CDL drivers who are still rookies (the ones that can be trained to pro) */
+function gradeCount(s, g) { const p = s.pros || 0, v = s.vets || 0; return g === 'vet' ? v : g === 'pro' ? p : g === 'cdl' ? Math.max(0, (s.cdl || 0) - p - v) : s.drivers - p - v; }
 /* what selling now is worth: stars, how much faster the next run earns, and where the next star is (Dec 3) */
 function sellPreview(s) {
   const st = starsFor(s), have = s.legacy.stars, faster = (1 + 0.1 * (have + st)) / (1 + 0.1 * have);
@@ -525,12 +571,16 @@ function tick(s, dt, quiet) {
   const e = economy(s);
   // customers: signed from the open market, faster with a good name; lost when service is poor
   const repF = Math.pow(s.rep / 50, 1.5), RG = region(s);
+  const W = s.wait = s.wait || { res: 0, com: 0 }, units = waitUnits(s), drops = Math.min(units, deliveryRate(s) * dt);
   Object.keys(SERVICES).forEach(k => {
     if (SERVICES[k].unlock && !s.unlocks[SERVICES[k].unlock]) return;
-    const open = mk[k] - s.cust[k];
-    if (open > 0 && !(s.paused && s.paused[k])) s.cust[k] += Math.min(open, Math.max(open * BASE.growth * m.growth * repF * dt, (k === 'res' ? 0.6 : 0.05) * m.growth * repF * dt));
-    if (s.rep < 35) s.cust[k] *= Math.pow(1 - 0.002 * RG.down * (35 - s.rep) / 35, dt);
-    s.cust[k] = Math.max(0, Math.min(mk[k], s.cust[k]));
+    const cart = k in W, paused = s.paused && s.paused[k];
+    // new sign-ups wait for a cart or dumpster drop (Dec 13); paused sign-ups hold the drops too
+    if (cart && W[k] > 0 && !paused) { const d = Math.min(W[k], W[k] * drops / units); W[k] -= d; s.cust[k] += d; s.stats.delivered = (s.stats.delivered || 0) + d; }
+    const open = mk[k] - s.cust[k] - (cart ? W[k] : 0);
+    if (open > 0 && !paused) { const add = Math.min(open, Math.max(open * BASE.growth * m.growth * repF * dt, (k === 'res' ? 0.6 : 0.05) * m.growth * repF * dt)); if (cart) W[k] += add; else s.cust[k] += add; }
+    if (s.rep < 35) { const f = Math.pow(1 - 0.002 * RG.down * (35 - s.rep) / 35, dt); s.cust[k] *= f; if (cart) W[k] *= f; }
+    s.cust[k] = Math.max(0, Math.min(mk[k], s.cust[k])); if (cart) W[k] = Math.max(0, Math.min(mk[k] - s.cust[k], W[k]));
   });
   // reputation drifts toward how well you serve
   const ratio = e.totalCust > 0 ? e.totalMissed / e.totalCust : 0;
@@ -627,7 +677,13 @@ function makeEvent(s) {
    of a quarter of the cash, so it never empties the bank. */
 function autoBuy(s) {
   const behind = economy(s).totalMissed > 0, floor = s.cash * (behind ? 0.1 : 0.25), ok = c => s.cash - c >= floor;   // missing pickups: dig deeper and buy faster (Dec 3)
-  for (let n = 0; n < 20 && needDrivers(s) > s.drivers && ok(price.driver(s)); n++) act.hireDriver(s);
+  const crew = () => { for (let n = 0; n < 20 && shortDrivers(s).cdl > 0 && ok(price.cdl(s)); n++) act.hireCdl(s); for (let n = 0; n < 20 && shortDrivers(s).plain > 0 && ok(price.driver(s)); n++) act.hireDriver(s); };
+  crew();
+  // cart crews: keep the waiting list from taking more than about a minute to clear
+  for (let n = 0; n < 5 && waitUnits(s) > 50 && waitUnits(s) / deliveryRate(s) > 60; n++) {
+    if (s.cartDrivers < s.cartTrucks) { if (!ok(price.cartDriver(s))) break; act.hireCartDriver(s); continue; }
+    if (!ok(price.cartTruck(s) + price.cartDriver(s))) break; act.buyCartTruck(s); act.hireCartDriver(s);
+  }
   const e = economy(s), mk = market(s);
   ['res', 'com', 'ro'].forEach(k => {
     if (SERVICES[k].unlock && !s.unlocks[SERVICES[k].unlock]) return;
@@ -635,7 +691,7 @@ function autoBuy(s) {
     if (truckCount(s) >= slots(s)) { if (ok(price.yard(s))) act.buyYard(s); return; }
     let best = null;
     TRUCK_ORDER.forEach(t => { const T = TRUCKS[t]; if (T.svc !== k || (T.unlock && !s.unlocks[T.unlock])) return; const v = T.cap / price.truck(s, t); if (!best || v > best.v) best = { t, v }; });
-    for (let n = 0; n < (behind ? 10 : 1) && best && truckCount(s) < slots(s) && economy(s).cap[k] < Math.min(mk[k], s.cust[k] * 1.05 + 1) && ok(price.truck(s, best.t) + price.driver(s)); n++) { act.buyTruck(s, best.t); if (needDrivers(s) > s.drivers) act.hireDriver(s); s.stats.autoBuys = (s.stats.autoBuys || 0) + 1; }
+    for (let n = 0; n < (behind ? 10 : 1) && best && truckCount(s) < slots(s) && economy(s).cap[k] < Math.min(mk[k], s.cust[k] * 1.05 + 1) && ok(price.truck(s, best.t) + (best.t === 'pickup' ? price.driver(s) : price.cdl(s))); n++) { act.buyTruck(s, best.t); crew(); s.stats.autoBuys = (s.stats.autoBuys || 0) + 1; }
   });
 }
 
@@ -646,10 +702,20 @@ const lockLeft = (s, id) => s.locks && s.locks[id] ? Math.max(0, s.locks[id] - s
 const copy = o => JSON.parse(JSON.stringify(o));
 /* a branch saved by an older version can be missing newer fields (a truck type, mechanic grades); fill them in,
    or the missing numbers turn that branch's money into NaN (shown as an infinity sign) */
+/* saves from before CDL rules and cart delivery (Dec 13): every driver they had keeps driving what they drove
+   (they all get a CDL), and the company gets a starter set of cart crews so nobody's customers stall */
+function migrateCrew(o) {
+  if (o.cdl !== undefined) return o;
+  const t = o.trucks || {}, n = Object.keys(t).reduce((a, k) => a + (isFinite(t[k]) ? t[k] : 0), 0), crews = Math.max(1, Math.round(n / 10));
+  o.cdl = o.drivers || 0; o.cartTrucks = o.cartTrucks || crews; o.cartDrivers = o.cartDrivers || crews; o.wait = o.wait || { res: 0, com: 0 };
+  return o;
+}
 function fixRegion(o) {
+  migrateCrew(o);
   const n = fresh();
   REGION_KEYS.forEach(k => { if (o[k] === undefined) o[k] = copy(n[k]); });
-  ['cust', 'trucks', 'paused'].forEach(k => { o[k] = Object.assign({}, n[k], o[k] || {}); });
+  ['cust', 'trucks', 'paused', 'wait'].forEach(k => { o[k] = Object.assign({}, n[k], o[k] || {}); });
+  Object.keys(o.wait).forEach(k => { if (!isFinite(o.wait[k])) o.wait[k] = 0; });
   Object.keys(o.trucks).forEach(k => { if (!isFinite(o.trucks[k])) o.trucks[k] = 0; });
   Object.keys(o.cust).forEach(k => { if (!isFinite(o.cust[k])) o.cust[k] = 0; });
   if (!isFinite(o.cash)) o.cash = 0;
@@ -682,7 +748,7 @@ function runOut(s) {
     s.banned[from.id] = 1; switchTo(s, to, false);
     note(s, 'Run out of ' + from.name + '. The council pulled every permit and that branch is gone. Rebrand the company to try again.', 'bad');
   } else {
-    Object.keys(s.cust).forEach(c => { s.cust[c] = Math.floor(s.cust[c] * (1 - BAN.lose)); });
+    Object.keys(s.cust).forEach(c => { s.cust[c] = Math.floor(s.cust[c] * (1 - BAN.lose)); }); s.wait = { res: 0, com: 0 };
     s.rep = from.startRep; s.offer = null; s.locks = s.locks || {}; s.locks[from.id] = s.t + BAN.lockSecs;
     switchTo(s, to, true);
     note(s, 'Run out of ' + from.name + ' for 30 minutes. Half its customers left; the trucks and yards are waiting. Now in ' + REGIONS[to].name + '.', 'bad');
@@ -732,6 +798,9 @@ tiers('earn', (v, i) => ['Gas money', 'Payday', 'Small business', 'Millionaire h
 tiers('fleet', (v, i) => ['Two trucks', 'Small fleet', 'Double digits', 'Full yard', 'Convoy', 'Armada', 'The biggest fleet in the state'][i], v => 'Own ' + v + ' trucks.', [2, 5, 10, 25, 50, 100, 250], truckCount, 'truck');
 tiers('crew', (v, i) => ['First hire', 'A real crew', 'Shift bidding', 'Union hall', 'Workforce'][i], v => 'Employ ' + v + ' drivers.', [1, 10, 30, 100, 300], s => s.drivers, 'people');
 tiers('pro', (v, i) => ['Promoted from within', 'Pro crew', 'All-pro'][i], v => 'Have ' + v + ' pro drivers.', [1, 25, 100], s => (s.pros || 0) + (s.vets || 0), 'people');
+tiers('cdl', (v, i) => ['Licensed', 'Class A crew', 'CDL school'][i], v => 'Employ ' + v + ' CDL drivers.', [1, 25, 100], s => s.cdl || 0, 'people');
+tiers('carts', (v, i) => ['Cart drop', 'Carts at the curb', 'Cart yard', 'A cart on every corner'][i], v => 'Deliver ' + fmt(v) + ' carts and dumpsters.', [100, 1e4, 1e5, 1e6], s => s.stats.delivered || 0, 'truck');
+tiers('cartcrew', (v, i) => ['Delivery day', 'Delivery fleet', 'Rollout team'][i], v => 'Run ' + v + ' cart delivery crews.', [1, 10, 40], cartCrews, 'truck');
 tiers('vet', (v, i) => ['Old hand', 'Seasoned crew', 'Hall of fame'][i], v => 'Have ' + v + ' veteran drivers.', [1, 25, 100], s => s.vets || 0, 'people');
 tiers('town', (v, i) => ['Next town over', 'Three towns', 'County-wide', 'City contract', 'Port city', 'The metro', 'Beyond the map', 'Regional power', 'Coast to coast'][i], v => 'Serve ' + v + ' towns.', [2, 3, 4, 5, 6, 7, 8, 10, 15], s => s.towns, 'map');
 tiers('net', (v, i) => ['In the black', 'Hundred a second', 'Thousand a second', 'Money printer', 'Firehose'][i], v => 'Make ' + fmtMoney(v) + ' a second, after costs.', [10, 100, 1000, 1e5, 1e7], s => s.stats.bestNet, 'chart');
@@ -784,7 +853,8 @@ function save(s) { s.lastSeen = Date.now(); return JSON.stringify(s); }
 function load(str) {
   const j = typeof str === 'string' ? JSON.parse(str) : str; if (!j || j.v !== 1) throw new Error('Not an Idle Roundsman save.');
   const s = fresh(j.legacy); Object.keys(j).forEach(k => { s[k] = j[k]; });
-  ['cust', 'trucks', 'stats', 'paused'].forEach(k => { s[k] = Object.assign({}, fresh()[k], j[k] || {}); });
+  if (j.cdl === undefined) { delete s.cdl; migrateCrew(s); }
+  ['cust', 'trucks', 'stats', 'paused', 'wait'].forEach(k => { s[k] = Object.assign({}, fresh()[k], s[k] || {}); });
   s.legacy = Object.assign({ stars: 0, earnedStars: 0, perks: {}, sales: 0, best: 0, achievements: {} }, j.legacy || {});
   Object.keys(SOFTWARE).forEach(k => { if (lvl(s.software, k) > SOFTWARE[k].max) s.software[k] = SOFTWARE[k].max; }); // older saves had other caps
   /* before Nov 11 a run-out lasted until the company was sold; now only Capital Metro keeps you out */
@@ -797,8 +867,8 @@ function load(str) {
 const exportCode = s => (typeof btoa === 'function' ? btoa(unescape(encodeURIComponent(save(s)))) : Buffer.from(save(s)).toString('base64'));
 const importCode = c => load(typeof atob === 'function' ? decodeURIComponent(escape(atob(c.trim()))) : Buffer.from(c.trim(), 'base64').toString());
 
-const VERSION = '1.3.0', PRIVACY_URL = 'https://mhelton1.github.io/Trash-Tycoon/privacy-policy.html';
-const api = { VERSION, TRANSFER, townNeed, sellPreview, PRIVACY_URL, SERVICES, TRUCKS, TRUCK_ORDER, TOWNS, townDef, town, REGIONS, BAN, region, MANAGER, SUPER, MGRADES, EVENTS, DAILIES, DAILY_REWARD, daily, dailyProgress, autoBuy, fx, mechCount, mechPower, bulkPrice, YARD_TIERS, yardTier, superCover, awaySpeed, lockLeft, isDefaultName, REGION_KEYS, SOFTWARE, UNLOCKS, LEGACY, BASE, GRADES, TAU, ACH, STREETS, crew, gradeCount, wagesPerSec,
+const VERSION = '1.4.0', PRIVACY_URL = 'https://mhelton1.github.io/Trash-Tycoon/privacy-policy.html';
+const api = { VERSION, CDL, CART, HIRES, shortDrivers, cartCrews, waitUnits, deliveryRate, cdlTrucks, TRANSFER, townNeed, sellPreview, PRIVACY_URL, SERVICES, TRUCKS, TRUCK_ORDER, TOWNS, townDef, town, REGIONS, BAN, region, MANAGER, SUPER, MGRADES, EVENTS, DAILIES, DAILY_REWARD, daily, dailyProgress, autoBuy, fx, mechCount, mechPower, bulkPrice, YARD_TIERS, yardTier, superCover, awaySpeed, lockLeft, isDefaultName, REGION_KEYS, SOFTWARE, UNLOCKS, LEGACY, BASE, GRADES, TAU, ACH, STREETS, crew, gradeCount, wagesPerSec,
   fresh, tick, catchUp, economy, working, capacity, market, slots, truckCount, needDrivers, mults, tapValue, price, act, starsFor,
   checkAch, nextGoals, makeOffer, fmt, fmtMoney, save, load, exportCode, importCode, lvl };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TT = api;

@@ -12,8 +12,11 @@ function think() {
   if (s.offer) A.acceptOffer(s);
   s.down.forEach((d, i) => { if (P.rush(s, d) < s.cash * 0.05) A.rush(s, i); });
   const cands = [];
-  const parked = TT.truckCount(s) - 1 - s.drivers;
-  if (parked > 0) cands.push(['driver', P.driver(s), () => A.hireDriver(s)]);
+  const short = TT.shortDrivers(s), parked = short.cdl + short.plain, hire = () => { const n = TT.shortDrivers(s); if (n.cdl) A.hireCdl(s); else if (n.plain) A.hireDriver(s); };
+  if (short.cdl > 0) cands.push(['cdl driver', P.cdl(s), () => A.hireCdl(s)]);
+  if (short.plain > 0) cands.push(['driver', P.driver(s), () => A.hireDriver(s)]);
+  if (s.cartDrivers < s.cartTrucks) cands.push(['cart driver', P.cartDriver(s), () => A.hireCartDriver(s)]);
+  else if (TT.waitUnits(s) > 30 && TT.waitUnits(s) / TT.deliveryRate(s) > 30) cands.push(['cart crew', P.cartTruck(s) + P.cartDriver(s), () => { A.buyCartTruck(s); A.hireCartDriver(s); }]);
   ['res', 'com', 'ro'].forEach(k => {
     if (k !== 'res' && !s.unlocks[k === 'com' ? 'commercial' : 'rolloff']) return;
     const want = Math.min(mk[k], s.cust[k] + mk[k] * 0.05);
@@ -21,7 +24,7 @@ function think() {
       const opts = TT.TRUCK_ORDER.filter(t => TT.TRUCKS[t].svc === k && (!TT.TRUCKS[t].unlock || s.unlocks[TT.TRUCKS[t].unlock]));
       let best = null; opts.forEach(t => { const v = TT.TRUCKS[t].cap / P.truck(s, t); if (!best || v > best[1]) best = [t, v]; });
       if (TT.truckCount(s) >= TT.slots(s)) cands.push(['yard', P.yard(s), () => A.buyYard(s)]);
-      else if (best) cands.push(['truck ' + best[0], P.truck(s, best[0]) + (parked >= 0 ? P.driver(s) : 0), () => { A.buyTruck(s, best[0]); if (TT.truckCount(s) - 1 > s.drivers) A.hireDriver(s); }]);
+      else if (best) cands.push(['truck ' + best[0], P.truck(s, best[0]) + (best[0] === 'pickup' ? P.driver(s) : P.cdl(s)), () => { A.buyTruck(s, best[0]); hire(); }]);
     }
   });
   const fill = (s.cust.res + s.cust.com + s.cust.ro) / (mk.res + mk.com + mk.ro);
@@ -30,7 +33,7 @@ function think() {
   if (s.marketing < 25 && fill < 0.6) cands.push(['mkt', P.marketing(s), () => A.marketing(s)]);
   Object.keys(TT.SOFTWARE).forEach(k => { if (TT.lvl(s.software, k) < TT.SOFTWARE[k].max) cands.push(['sw ' + k, P.software(s, k) * (k === 'offline' ? 3 : 1), () => A.software(s, k)]); });
   Object.keys(TT.UNLOCKS).forEach(k => { const U = TT.UNLOCKS[k]; if (!s.unlocks[k] && (!U.needs || s.unlocks[U.needs])) cands.push(['unlock ' + k, U.cost, () => A.unlock(s, k)]); });
-  ['pro', 'vet'].forEach(g => { const G = TT.GRADES[g]; if (s.drivers >= G.needs && TT.gradeCount(s, G.from) > 0) cands.push(['train ' + g, P.train(s, g) * 2, () => A.train(s, g)]); });
+  ['pro', 'vet'].forEach(g => { const G = TT.GRADES[g]; if (s.drivers >= G.needs && TT.gradeCount(s, g === 'pro' ? 'cdl' : G.from) > 0) cands.push(['train ' + g, P.train(s, g) * 2, () => A.train(s, g)]); });
   ['jour', 'master'].forEach(g => { const G = TT.MGRADES[g]; if (s.mechanics >= G.needs && TT.mechCount(s, G.from) > 0) cands.push(['mtrain ' + g, P.trainMech(s, g) * 3, () => A.trainMech(s, g)]); });
   if (s.mechanics < TT.truckCount(s) / 6) cands.push(['mech', P.mechanic(s) * 2, () => A.hireMechanic(s)]);
   if (s.drivers >= TT.SUPER.needs && TT.superCover(s) < 1) cands.push(['supervisor', P.supervisor(s) * 1.5, () => A.hireSupervisor(s)]);
@@ -52,7 +55,7 @@ for (let t = 0; t < hours * 3600; t++) { t0 = t;
   TT.checkAch(s).forEach(a => mark(t, '★ ' + a.name + ' — ' + a.desc));
   Object.keys(s.unlocks).forEach(k => mark(t, 'unlock ' + k));
   Object.keys(TT.SOFTWARE).forEach(k => { if (TT.lvl(s.software, k) >= TT.SOFTWARE[k].max) mark(t, 'maxed ' + k); });
-  if (t % 1800 === 0) { const e = TT.economy(s); console.log(clock(t).padStart(8), `  [cash ${TT.fmtMoney(s.cash)} net ${TT.fmtMoney(e.net)}/s cust ${TT.fmt(e.totalCust)} missed ${TT.fmt(e.totalMissed)} rep ${s.rep.toFixed(0)} trucks ${TT.truckCount(s)} region ${s.region} drivers ${s.drivers}/${s.pros}p/${s.vets}v sup ${s.supers} yards ${s.yards}L${s.yardLvl} towns ${s.towns} stars ${TT.starsFor(s)} away ${Object.keys(s.regions || {}).map(i => i + ':' + TT.fmtMoney(s.regions[i].cash)).join(' ')}]`); }
+  if (t % 1800 === 0) { const e = TT.economy(s); console.log(clock(t).padStart(8), `  [cash ${TT.fmtMoney(s.cash)} net ${TT.fmtMoney(e.net)}/s cust ${TT.fmt(e.totalCust)} wait ${TT.fmt(e.waiting)} carts ${TT.cartCrews(s)} missed ${TT.fmt(e.totalMissed)} rep ${s.rep.toFixed(0)} trucks ${TT.truckCount(s)} region ${s.region} drivers ${s.drivers}/${s.pros}p/${s.vets}v sup ${s.supers} yards ${s.yards}L${s.yardLvl} towns ${s.towns} stars ${TT.starsFor(s)} away ${Object.keys(s.regions || {}).map(i => i + ':' + TT.fmtMoney(s.regions[i].cash)).join(' ')}]`); }
 }
 console.log('achievements', Object.keys(s.legacy.achievements).length, '/', TT.ACH.length);
 if (process.env.DUMP) require('fs').writeFileSync(process.env.DUMP, TT.save(s));
